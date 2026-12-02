@@ -228,6 +228,40 @@ async def test_generate_instances_idempotent(client: AsyncClient, auth_headers: 
 
 
 @pytest.mark.asyncio
+async def test_open_instance_does_not_block_next_period(client: AsyncClient, auth_headers: dict):
+    """An unfinished instance from an earlier month must not stop the next month's.
+
+    Regression: a June SDL left overdue used to block every later SDL instance.
+    """
+    from sqlalchemy import select
+    from tests.conftest import TestSessionLocal
+    from app.models.task import TaskInstance
+    from app.services.task import generate_instances_for_month
+
+    async with TestSessionLocal() as session:
+        june = await generate_instances_for_month(session, "2027-06")
+        await session.commit()
+    june_titles = {i.title for i in june}
+    assert june_titles, "expected monthly templates to generate"
+
+    # Leave every June instance open (overdue), then generate July
+    async with TestSessionLocal() as session:
+        rows = (await session.execute(
+            select(TaskInstance).where(TaskInstance.period == "2027-06")
+        )).scalars().all()
+        for row in rows:
+            row.status = "overdue"
+        await session.commit()
+
+    async with TestSessionLocal() as session:
+        july = await generate_instances_for_month(session, "2027-07")
+        await session.commit()
+
+    monthly_june = {i.title for i in june if i.period == "2027-06"}
+    assert monthly_june <= {i.title for i in july if i.period == "2027-07"}
+
+
+@pytest.mark.asyncio
 async def test_todo_summary(client: AsyncClient, auth_headers: dict):
     resp = await client.get("/api/tasks/todo/2026-03", headers=auth_headers)
     assert resp.status_code == 200, f"Todo summary failed: {resp.text}"

@@ -256,13 +256,14 @@ def _quarter_for_month(month_num: int) -> int:
     return (month_num - 1) // 3 + 1
 
 
-async def generate_instances_for_month(
-    db: AsyncSession, month_str: str, *, backfill: bool = False,
-) -> list[TaskInstance]:
+async def generate_instances_for_month(db: AsyncSession, month_str: str) -> list[TaskInstance]:
     """Create task instances from active recurring templates for a given month.
 
     month_str format: 'YYYY-MM'
-    backfill: if True, skip the unfinished-instance guard (used by generate_since)
+
+    Each period is its own obligation (e.g. May SDL and June SDL), so an open
+    instance from an earlier period never blocks the next one; the
+    (template_id, period) check below is the only duplicate guard.
     """
     year, month_num = map(int, month_str.split("-"))
     days_in_month = calendar.monthrange(year, month_num)[1]
@@ -324,18 +325,6 @@ async def generate_instances_for_month(
         if existing_result.scalar_one_or_none() is not None:
             continue
 
-        # Skip if template already has an unfinished instance (pending/in_progress/overdue)
-        # Unless backfill mode — backfill creates all missing periods regardless
-        if not backfill:
-            unfinished_result = await db.execute(
-                select(TaskInstance).where(
-                    TaskInstance.template_id == template.id,
-                    TaskInstance.status.in_(["pending", "in_progress", "overdue"]),
-                )
-            )
-            if unfinished_result.first() is not None:
-                continue
-
         instance = TaskInstance(
             template_id=template.id,
             title=template.title,
@@ -382,7 +371,7 @@ async def generate_since(db: AsyncSession, since: str) -> list[TaskInstance]:
     y, m = since_year, since_month
     while (y, m) <= (current_year, current_month):
         month_str = f"{y:04d}-{m:02d}"
-        created = await generate_instances_for_month(db, month_str, backfill=True)
+        created = await generate_instances_for_month(db, month_str)
         all_created.extend(created)
         m += 1
         if m > 12:
