@@ -1,7 +1,7 @@
 """Integration sync orchestration service."""
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -17,6 +17,23 @@ from app.models.integration import IntegrationEvent, IntegrationSyncState
 logger = logging.getLogger(__name__)
 
 _MAX_CONSECUTIVE_FAILURES = 5
+# After _MAX_CONSECUTIVE_FAILURES, scheduled syncs back off to one attempt per cooldown
+# instead of stopping for good: a success is the only thing that resets the counter, so
+# a permanent stop would never recover once the provider is fixed.
+_FAILURE_COOLDOWN = timedelta(hours=1)
+
+
+def _paused(state: IntegrationSyncState, force: bool) -> bool:
+    """True if this scheduled run should be skipped because the sync keeps failing.
+
+    A manual sync (force=True) always runs, so an operator can retry right after
+    fixing the cause (e.g. a provider re-whitelisting the server IP).
+    """
+    if force or state.consecutive_failures < _MAX_CONSECUTIVE_FAILURES:
+        return False
+    if state.last_failed_at is None:
+        return False
+    return datetime.now(timezone.utc) - state.last_failed_at < _FAILURE_COOLDOWN
 
 
 async def _get_or_create_sync_state(
@@ -70,23 +87,25 @@ async def run_sync(
     db: AsyncSession,
     provider_name: str,
     capability: str,
+    force: bool = False,
 ) -> dict:
     """
     Orchestrate a full sync run for the given provider and capability.
 
-    Returns a summary dict: {inserted, skipped, errors}.
+    force=True (manual syncs) runs even when repeated failures have paused the
+    scheduled sync. Returns a summary dict: {inserted, skipped, errors}.
     """
     provider = get_provider(provider_name)
 
     if capability == Capability.SYNC_TRANSACTIONS:
         if not isinstance(provider, TransactionSyncProvider):
             raise ValueError(f"Provider {provider_name!r} does not support sync_transactions")
-        return await _sync_transactions(db, provider_name, provider)
+        return await _sync_transactions(db, provider_name, provider, force)
 
     if capability == Capability.SYNC_BALANCE:
         if not isinstance(provider, BalanceSyncProvider):
             raise ValueError(f"Provider {provider_name!r} does not support sync_balance")
-        return await _sync_balances(db, provider_name, provider)
+        return await _sync_balances(db, provider_name, provider, force)
 
     raise ValueError(f"Unsupported capability: {capability!r}")
 
@@ -95,6 +114,7 @@ async def _sync_transactions(
     db: AsyncSession,
     provider_name: str,
     provider: TransactionSyncProvider,
+    force: bool = False,
 ) -> dict:
     """Sync transactions for a provider. Maps accounts via Account.statement_source.
 
@@ -121,7 +141,7 @@ async def _sync_transactions(
     for account_id, account_currency in sync_targets:
         state = await _get_or_create_sync_state(db, provider_name, Capability.SYNC_TRANSACTIONS, account_id)
 
-        if state.consecutive_failures >= _MAX_CONSECUTIVE_FAILURES:
+        if _paused(state, force):
             logger.warning(
                 "Skipping %s sync_transactions for account %s: %d consecutive failures",
                 provider_name,
@@ -190,6 +210,7 @@ async def _sync_transactions(
             total_errors += 1
             state.consecutive_failures += 1
             state.last_error = str(exc)
+            state.last_failed_at = datetime.now(timezone.utc)
             await db.flush()
 
             await _log_event(
@@ -219,11 +240,12 @@ async def _sync_balances(
     db: AsyncSession,
     provider_name: str,
     provider: BalanceSyncProvider,
+    force: bool = False,
 ) -> dict:
     """Sync balances and update Account.metadata_json via jsonb_set."""
     state = await _get_or_create_sync_state(db, provider_name, Capability.SYNC_BALANCE)
 
-    if state.consecutive_failures >= _MAX_CONSECUTIVE_FAILURES:
+    if _paused(state, force):
         logger.warning(
             "Skipping %s sync_balance: %d consecutive failures",
             provider_name,
@@ -289,6 +311,7 @@ async def _sync_balances(
         errors += 1
         state.consecutive_failures += 1
         state.last_error = str(exc)
+        state.last_failed_at = datetime.now(timezone.utc)
         await db.flush()
 
         await _log_event(

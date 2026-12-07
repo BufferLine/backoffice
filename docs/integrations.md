@@ -155,7 +155,8 @@ Scheduler → provider.sync_balances()
 - APScheduler AsyncIOScheduler (same event loop as FastAPI)
 - Configurable per provider: `ENABLE_SYNC_SCHEDULER=true`
 - Default intervals: Airwallex txns 30min, balance 15min; Aspire txns 30min, balance 15min; Wise txns 2hr, balance 1hr
-- Rate limit errors tracked; auto-skip after 5 consecutive failures
+- After 5 consecutive failures a scheduled sync backs off to one attempt per hour until it succeeds again
+- A manual sync (`acct integration sync <provider>`) always runs, so it can be retried right after the cause is fixed
 
 ## Credentials
 

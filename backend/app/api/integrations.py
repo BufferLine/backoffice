@@ -154,7 +154,8 @@ async def trigger_sync(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown provider: {provider}")
 
     try:
-        result = await integration_svc.run_sync(db, provider, data.capability)
+        # A manual sync always runs, even while repeated failures pause the scheduled one.
+        result = await integration_svc.run_sync(db, provider, data.capability, force=True)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 

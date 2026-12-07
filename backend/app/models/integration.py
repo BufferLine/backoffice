@@ -53,6 +53,8 @@ class IntegrationSyncState(Base):
     last_cursor: Mapped[str | None] = mapped_column(String(500), nullable=True)
     consecutive_failures: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # When the last attempt failed; paces retries once consecutive_failures hits the limit.
+    last_failed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
 
 
 class IntegrationConfig(Base):
