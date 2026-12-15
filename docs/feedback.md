@@ -90,8 +90,10 @@ BufferLine's agent that triages it. Both are guarded.
   (instruction overrides, role tags, agent directives, requests for secrets, shell
   payloads, markdown-image exfiltration, encoded blobs; English and Korean, NFKC-normalised),
   and never tells the sender what was flagged.
-- Its read API withholds the content of flagged items unless explicitly revealed, labels
-  every field as untrusted data, and its token can only read, triage and block.
+- BufferLine also classifies every item with a prompt-injection model (Meta's Llama
+  Prompt Guard 2, run on BufferLine's own machines, so feedback goes to no other party).
+- Its read API withholds content while an item is flagged or not yet model-scanned,
+  labels every field as untrusted data, and its token can only read, triage and block.
 
 ## Endpoints
 
