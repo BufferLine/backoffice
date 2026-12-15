@@ -58,6 +58,9 @@ async def test_group_admin_creates_companies(client: AsyncClient):
         assert resp.json()["roles"] == ["superadmin"]
         ctx[f"{code}_id"] = resp.json()["id"]
 
+    resp = await client.post("/api/companies", json={"code": "co-cur-x", "name": "X", "default_currency": "QQQ"},
+                             headers=ctx["group"])
+    assert resp.status_code == 422 and "QQQ" in resp.json()["detail"]
     resp = await client.post("/api/companies", json={"code": ctx["a"], "name": "Dup"}, headers=ctx["group"])
     assert resp.status_code == 409
 
@@ -360,7 +363,9 @@ async def test_only_group_admins_manage_companies(client: AsyncClient):
     resp = await client.patch(f"/api/companies/{ctx['b']}", json={"is_active": False}, headers=ctx["group"])
     assert resp.status_code == 200 and resp.json()["is_active"] is False
     resp = await client.get("/api/clients", headers={**ctx["group"], "X-Company": ctx["b"]})
-    assert resp.status_code == 403
+    assert resp.status_code == 403 and "is inactive" in resp.json()["detail"]  # a member is told why
+    resp = await client.get("/api/clients", headers={**_bearer(uid), "X-Company": ctx["b"]})
+    assert resp.status_code == 403 and resp.json()["detail"] == f"No access to company '{ctx['b']}'"
     resp = await client.patch(f"/api/companies/{ctx['b']}", json={"is_active": True}, headers=ctx["group"])
     assert resp.json()["is_active"] is True
 
@@ -476,3 +481,20 @@ async def test_currencies_are_added_by_group_admins_only(client: AsyncClient):
     body = {"code": "ZZQ", "name": "Test", "symbol": "Z", "display_precision": 2, "storage_precision": 6}
     resp = await client.post("/api/settings/currencies", json=body, headers=_bearer(uid))
     assert resp.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_company_admin_cannot_remove_a_group_admin(client: AsyncClient):
+    email = f"co-admin2-{uuid.uuid4().hex[:6]}@test.com"
+    resp = await client.post(f"/api/companies/{ctx['a']}/members",
+                             json={"email": email, "role": "superadmin", "name": "A Admin", "password": "password123"},
+                             headers=ctx["group"])
+    assert resp.status_code == 200, resp.text
+    async with ApiSessionLocal() as s:
+        uid = (await s.execute(select(User.id).where(User.email == email))).scalar_one()
+    roles = (await client.get("/api/users/roles", headers=_bearer(uid))).json()
+    superadmin = next(r["id"] for r in roles if r["name"] == "superadmin")
+    resp = await client.delete(f"/api/users/{ctx['gid']}/roles/{superadmin}", headers=_bearer(uid))
+    assert resp.status_code == 403
+    me = (await client.get("/api/auth/me", headers=ctx["group"])).json()
+    assert ctx["a"] in {c["code"] for c in me["companies"]}

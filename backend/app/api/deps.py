@@ -110,7 +110,11 @@ async def _with_company(
         # An API token reaches only the companies in its filter that its user still belongs to.
         membership = await resolve_membership(db, identity.id, requested, identity.token_companies)
     except CompanyAccessError as e:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
+        detail = str(e)
+        if identity.is_group_admin and requested and detail.startswith("No access to company"):
+            detail += (" (as a group administrator, you can add yourself: "
+                       f"acct company add-member {requested} --email {identity.email} --role superadmin)")
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
     except CompanySelectionRequired as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 

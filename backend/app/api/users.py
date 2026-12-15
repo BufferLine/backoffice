@@ -29,8 +29,11 @@ from app.services.company import grant_role, member_company_ids, revoke_role, ro
 router = APIRouter()
 
 
-async def _user_to_response(db: AsyncSession, user: User, company_id: uuid.UUID) -> UserResponse:
-    roles = await roles_in_company(db, user.id, company_id)
+async def _user_to_response(
+    db: AsyncSession, user: User, company_id: uuid.UUID, roles: list[Role] | None = None
+) -> UserResponse:
+    if roles is None:
+        roles = await roles_in_company(db, user.id, company_id)
     return UserResponse(
         id=user.id,
         email=user.email,
@@ -119,7 +122,18 @@ async def list_users(
         .where(User.id.in_(select(user_roles.c.user_id).where(user_roles.c.company_id == current_user.company_id)))
         .order_by(User.created_at)
     )
-    return [await _user_to_response(db, u, current_user.company_id) for u in result.scalars().all()]
+    users = result.scalars().all()
+    # Everyone's roles here in one query, not one per user.
+    rows = await db.execute(
+        select(user_roles.c.user_id, Role)
+        .join(Role, Role.id == user_roles.c.role_id)
+        .where(user_roles.c.company_id == current_user.company_id)
+        .order_by(Role.name)
+    )
+    roles: dict[uuid.UUID, list[Role]] = {}
+    for user_id, role in rows.all():
+        roles.setdefault(user_id, []).append(role)
+    return [await _user_to_response(db, u, current_user.company_id, roles.get(u.id, [])) for u in users]
 
 
 @router.get("/roles", response_model=list[RoleResponse])
@@ -218,6 +232,12 @@ async def remove_role(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> UserResponse:
     user = await _get_member(db, user_id, current_user.company_id)
+    if user.is_group_admin and not current_user.is_group_admin:
+        # Otherwise a company admin could lock the group's administrator out of the company.
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only a group administrator changes a group administrator's roles",
+        )
     if not await revoke_role(db, user.id, role_id, current_user.company_id):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

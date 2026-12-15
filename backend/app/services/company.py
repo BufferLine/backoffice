@@ -5,10 +5,12 @@ import uuid
 from dataclasses import dataclass, field
 
 from sqlalchemy import delete, insert, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.company import Company, CompanySettings
+from app.models.currency import Currency
 from app.models.user import Role, User, user_roles
 from app.services.audit import AuditService
 from app.tenancy import set_company_context
@@ -26,6 +28,10 @@ class CompanySelectionRequired(Exception):
 
 class CompanyConflict(Exception):
     """A company with that code already exists (HTTP 409)."""
+
+
+class UnknownCurrency(ValueError):
+    """The default currency named for a new company does not exist."""
 
 
 @dataclass
@@ -78,25 +84,38 @@ async def resolve_membership(
     Not named: the user's only company; several companies need a choice.
     ``allowed``: an API token's company filter; only those of the user's companies count.
     """
-    memberships = await list_memberships(db, user_id)
+    every = await list_memberships(db, user_id, active_only=False)
     if allowed is not None:
-        memberships = [m for m in memberships if m.company.id in allowed]
+        every = [m for m in every if m.company.id in allowed]
+    memberships = [m for m in every if m.company.is_active]
+    # Members may learn that their own company is inactive; others get the generic answer.
+    inactive = [m.company.code for m in every if not m.company.is_active]
     if requested:
-        for m in memberships:
+        for m in every:
             if company_matches(m.company, requested):
-                return m
+                if m.company.is_active:
+                    return m
+                raise CompanyAccessError(_inactive_message([m.company.code]))
         raise CompanyAccessError(f"No access to company '{requested}'")
     if len(memberships) == 1:
         return memberships[0]
     if not memberships:
+        if inactive:
+            raise CompanyAccessError(_inactive_message(inactive))
         if allowed is not None:
-            raise CompanyAccessError("This API token's companies are inactive or no longer yours")
+            raise CompanyAccessError("This API token's companies are no longer yours")
         raise CompanyAccessError("You are not a member of any company")
     codes = ", ".join(m.company.code for m in memberships)
     raise CompanySelectionRequired(
         f"You belong to several companies; choose one with the X-Company header "
         f"(CLI: acct --company CODE, or acct company use CODE). One of: {codes}"
     )
+
+
+def _inactive_message(codes: list[str]) -> str:
+    which = ", ".join(f"'{c}'" for c in codes)
+    return (f"Company {which} is inactive: nobody can act for it until a group administrator "
+            f"reactivates it (acct company update {codes[0]} --active)")
 
 
 async def get_company(db: AsyncSession, code_or_id: str) -> Company | None:
@@ -182,9 +201,15 @@ async def create_company(
     if await get_company(db, code) is not None:
         raise CompanyConflict(f"Company '{code}' already exists")
 
+    if default_currency and await db.get(Currency, default_currency) is None:
+        raise UnknownCurrency(f"Unknown currency '{default_currency}' (see acct settings currencies)")
     company = Company(code=code, name=name, is_active=True)
-    db.add(company)
-    await db.flush()
+    try:
+        async with db.begin_nested():  # a concurrent create with the same code
+            db.add(company)
+            await db.flush()
+    except IntegrityError:
+        raise CompanyConflict(f"Company '{code}' already exists")
 
     await set_company_context(db, company.id)
     db.add(CompanySettings(

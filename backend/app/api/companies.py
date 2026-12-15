@@ -21,6 +21,7 @@ from app.services.audit import AuditService
 from app.services.auth import hash_password
 from app.services.company import (
     CompanyConflict,
+    UnknownCurrency,
     create_company,
     get_company,
     grant_role,
@@ -78,6 +79,8 @@ async def create(
         )
     except CompanyConflict as e:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+    except UnknownCurrency as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e))
     await db.refresh(company)
     return _response(company, ["superadmin"])
 
@@ -106,7 +109,11 @@ async def update(
         company.name = body.name
     if body.is_active is not None:
         company.is_active = body.is_active
-    await db.flush()
+    try:
+        async with db.begin_nested():  # a concurrent rename to the same code
+            await db.flush()
+    except IntegrityError:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Company code '{body.code}' is taken")
     await db.refresh(company)
     await set_company_context(db, company.id)
     await AuditService(db).log(
@@ -137,13 +144,13 @@ async def add_member(
     if user is not None and (body.name or body.password):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="A user with this email already exists; omit name and password to add them",
+            detail="A user with this email already exists; omit name and password (CLI: --name, --password) to add them",
         )
     if user is None:
         if not (body.name and body.password):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail="User not found; pass name and password to create them",
+                detail="User not found; pass name and password (CLI: --name, --password) to create them",
             )
         user = User(email=body.email, name=body.name, password_hash=hash_password(body.password), is_active=True)
         db.add(user)
