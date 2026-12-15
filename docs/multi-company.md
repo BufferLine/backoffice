@@ -34,10 +34,11 @@ company was chosen, every change prints `[company: CODE]` on stderr.
 ```bash
 acct company list                       # your companies and roles (* = chosen)
 acct company current                    # the company commands act for now
-acct --company co3 invoice list         # one command
+acct --company co3 invoice list         # one command (--company goes right after acct)
 acct company use co3                    # default for this profile (acct company use --clear)
 acct company create --code co9 --name "Foundation Nine Ltd" --uen 2026123A   # group admin
 acct company update co9 --inactive     # no one can act for it; --active to reopen
+acct company update bufferline-pte-ltd --code co1   # change the code (memberships and tokens keep working)
 acct company add-member co9 --email cfo@example.com --role accountant         # group admin
 acct company add-member co9 --email new@example.com --role accountant --name "New Hire"  # creates the user
 ```
@@ -47,16 +48,24 @@ commands without `--company` stop working for your password login (`acct company
 create` says so); API tokens keep their company filter. Run `acct company use <your usual company>` to keep the
 old behaviour.
 
-Inside a company, its admins manage members with `/api/users`, and only that company's:
+Inside a company, its admins manage that company's people (`acct --company CODE user ...`,
+API `/api/users`), and only those:
 
-- `POST /api/users/invite` creates a new user (then `POST /api/users/{id}/roles` gives
-  them a role here). An email already used anywhere in the group gets the same 409
-  whether or not it is in this company, so other companies' staff cannot be enumerated.
-- Bringing an existing user of the group into another company is for group
-  administrators (`acct company add-member`, or invite with `role_id`).
+```bash
+acct user list                                   # members here and their roles
+acct user invite --email new@x.com --name "New" --role accountant   # a new user joins with a role
+acct user grant --email a@x.com --role viewer    # another role here
+acct user revoke --email a@x.com                 # leaves this company (all roles here)
+```
+
+- A new user always joins with a role. Someone who already has an account (in another
+  company, or in none) is added by a group administrator (`acct company add-member`);
+  others get 409 for their email and 404 for their id. A 409 does tell a company admin that
+  the email has an account somewhere in the group; it says nothing about where or what.
 - A user's account (name, active) is shared by every company they work for: changing it
   for someone who also works elsewhere, or for a group administrator, needs a group
-  administrator. To take someone out of one company, remove their roles there.
+  administrator, and the change is audited in each of their companies. To take someone out
+  of one company, remove their roles there.
 
 ### API tokens
 
@@ -74,8 +83,10 @@ acct auth list-tokens                                              # each token'
   user still belongs to it, so removing someone's role stops their tokens at once. With one
   such company no `X-Company` is needed (even if the user belongs to more); with several,
   choose per request, as with a password login. Any other company: 403.
-- A token cannot issue a token for companies outside its own filter, and cannot manage the
-  group (create companies, add members): that needs a password login.
+- Tokens are for company work. Managing tokens (create, list, revoke) and anything only a
+  group administrator may do (companies, members of other companies, shared accounts) needs
+  a password login: a group admin's token has no group authority, and a leaked token cannot
+  mint a replacement that would outlive its revocation.
 - On upgrade, existing tokens get the original company as their filter.
 
 ## Isolation: how one company's data stays out of another
@@ -100,8 +111,8 @@ Enforced by Postgres, not only by the API code (`backend/app/tenancy.py`):
    reference numbers and tx hashes, bank statement row ids, integration event ids, export
    pack versions. The same on-chain transfer can be recorded by both companies it moves
    between.
-7. After every `alembic upgrade`, `alembic/env.py` re-applies all of this to every table
-   with a `company_id` column, so a new company table is protected even if its migration
+7. After every alembic run that applies a migration, `alembic/env.py` re-applies all of
+   this to every table with a `company_id` column, so a new company table is protected even if its migration
    forgets. `tests/test_migrated_schema.py` checks the migrated schema (not `create_all`)
    for policies and for business keys that are not per company.
 8. Shared tables are listed in `GLOBAL_TABLES` (users, roles, permissions, memberships,
@@ -114,14 +125,17 @@ To work across companies in code, use one database session per company
 ### Database role
 
 The migration creates the role `backoffice_tenant` (`NOLOGIN NOSUPERUSER NOBYPASSRLS`),
-grants it table privileges (and default privileges for future tables), and grants
-membership in it to the user that runs migrations. That user therefore needs `CREATEROLE`
-(a superuser, or `postgres` on Supabase, has it). If your database user cannot create roles,
-have an administrator run once, before upgrading:
+grants it table privileges (and default privileges for future tables), and lets the user
+that runs migrations `SET ROLE` to it (on Postgres 16+ with the `SET` option, which a
+non-superuser creator does not get by default). That user therefore needs `CREATEROLE`
+(a superuser, or `postgres` on Supabase, has it). The app connects with `DATABASE_URL`; if
+that is a different user from the one running migrations, it needs the same grant. If your
+database users cannot create roles, have an administrator run once, before upgrading:
 
 ```sql
 CREATE ROLE backoffice_tenant NOLOGIN NOSUPERUSER NOBYPASSRLS;
-GRANT backoffice_tenant TO <app_user>;
+GRANT backoffice_tenant TO <app_user>;                 -- Postgres 15 and older
+GRANT backoffice_tenant TO <app_user> WITH SET TRUE;   -- Postgres 16+
 ```
 
 ## Integrations
@@ -148,22 +162,33 @@ data) are still fetched with the server's Airwallex credentials for any company.
 - adds the policies, composite keys and per-company unique keys.
 
 Nothing changes for its users: they belong to one company, so no command needs
-`--company`, and its integrations keep working when companies are added. Back up the
-database first; the downgrade works only while there is one company.
+`--company`. Before adding companies, you may want a shorter code:
+`acct company update bufferline-pte-ltd --code co1` (update `INTEGRATIONS_COMPANY` if it names
+the old code). Its integrations keep working when companies are added. Back up the database
+first; the downgrade works only while there is one company.
 
 ### The per-entity deployments (one backend + database per entity)
 
 Those instances are not migrated: redeploy one system and recreate the entities in it.
 
+Your CLI's default profile is probably still logged in to one of the old servers, so use
+a new profile for the new one (`acct` refuses to point a logged-in profile at another
+server without `--replace`).
+
 1. Deploy one backend (one systemd unit, one socket, one `tailscale serve` port) with a
    new, empty database and run `alembic upgrade head`.
-2. `acct init --company-name "<first entity>" --company-code co1`, then create the admin
-   account. Codes cannot be changed later, so pick short ones.
+2. Initialise it and create the admin account in one step (this also logs you in):
+   `acct --profile group init --company-name "<first entity>" --company-code co1
+   --admin-email you@example.com --api-url https://<new server>`.
+   Use `export ACCT_PROFILE=group` for the steps below.
 3. For each further entity: `acct company create --code coN --name "..." --uen ...`.
-4. Add the finance staff: `acct company add-member coN --email ... --role accountant
-   --name "..."` (creates them the first time), only for the entities each person may see.
+4. Add the finance staff, only to the entities each person may see:
+   `acct company add-member coN --email ... --role accountant --name "..."` (creates the
+   user the first time; later companies: without `--name`).
 5. Re-enter each entity's settings, accounts and opening balances with
    `acct --company coN ...`; import bank statements per company.
-6. Point the CLI at the one server: one profile, `acct login --api-url ...`, then
-   `--company coN` (or `acct company use coN`) instead of one profile per entity.
-7. Stop and remove the old `backoffice@coN` units and their databases once checked.
+6. Agents: issue each a token for its entities, e.g.
+   `acct auth create-token --name co3-agent --company co3`, and `acct login --token` it in
+   the agent's own profile.
+7. Stop and remove the old `backoffice@coN` units, their databases and their CLI profiles
+   once checked.
