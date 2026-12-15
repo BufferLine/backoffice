@@ -23,6 +23,7 @@ from app.schemas.user import (
 )
 from app.services.audit import AuditService
 from app.services.auth import hash_password
+from app.tenancy import set_company_context
 from app.services.company import grant_role, member_company_ids, revoke_role, roles_in_company
 
 router = APIRouter()
@@ -87,6 +88,9 @@ async def invite_user(
     else:
         if body.password is None:
             raise HTTPException(status_code=422, detail="password is required for a new user")
+        if role is None and not current_user.is_group_admin:
+            # A user with no role belongs to no company; only group admins may leave one so.
+            raise HTTPException(status_code=422, detail="role_id is required: a new user joins this company with a role")
         user = User(
             email=body.email,
             name=body.name,
@@ -116,6 +120,15 @@ async def list_users(
         .order_by(User.created_at)
     )
     return [await _user_to_response(db, u, current_user.company_id) for u in result.scalars().all()]
+
+
+@router.get("/roles", response_model=list[RoleResponse])
+async def list_roles(
+    current_user: Annotated[AuthenticatedUser, Depends(require_permission("admin:manage_users"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[RoleResponse]:
+    """The roles that can be given (shared by every company)."""
+    return list((await db.execute(select(Role).order_by(Role.name))).scalars().all())
 
 
 @router.get("/{user_id}", response_model=UserResponse)
@@ -161,6 +174,15 @@ async def update_user(
         action="user.update", entity_type="user", entity_id=user.id, actor_id=current_user.id,
         input_data=body.model_dump(exclude_none=True),
     )
+    if changes_account:
+        # The account is shared: every company the person works for keeps the record.
+        for company_id in await member_company_ids(db, user.id) - {current_user.company_id}:
+            await set_company_context(db, company_id)
+            await AuditService(db).log(
+                action="user.update", entity_type="user", entity_id=user.id, actor_id=current_user.id,
+                input_data=body.model_dump(exclude_none=True),
+            )
+        await set_company_context(db, current_user.company_id)
     return await _user_to_response(db, user, current_user.company_id)
 
 
@@ -171,12 +193,12 @@ async def assign_role(
     current_user: Annotated[AuthenticatedUser, Depends(require_permission("admin:manage_roles"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> UserResponse:
-    """Give a member of this company a role, or a just-invited user (no company yet) their first one."""
+    """Give a member of this company another role. Bringing in someone who is not a member
+    (of other companies, or of none) is for group admins."""
     user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
     memberships = await member_company_ids(db, user_id) if user is not None else set()
-    # A user of other companies only: as if they did not exist (group admins add
-    # them with POST /api/companies/{code}/members).
-    if user is None or (memberships and current_user.company_id not in memberships):
+    # Not a member here: as if they did not exist, unless a group admin asks.
+    if user is None or (current_user.company_id not in memberships and not current_user.is_group_admin):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     role = await _get_role(db, body.role_id)
 

@@ -56,7 +56,9 @@ class AuthenticatedUser:
         self.email = user.email
         self.name = user.name
         self.is_active = user.is_active
-        self.is_group_admin = user.is_group_admin
+        # Group administration needs a password login: an API token is for company work,
+        # so a group admin's token carries none of that authority (users, companies, tokens).
+        self.is_group_admin = user.is_group_admin and token_companies is None
         self.created_at = user.created_at
         self.updated_at = user.updated_at
 
@@ -174,14 +176,28 @@ def require_group_admin():
     async def checker(
         identity: Annotated[AuthenticatedUser, Depends(get_identity)],
     ) -> AuthenticatedUser:
+        if identity.token_companies is not None:
+            raise _password_login_required("manage companies")
         if not identity.is_group_admin:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Group administrators only")
-        if identity.token_companies is not None:
-            # Managing the group spans companies; a token is for one company's work.
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="API tokens act for one company; log in with your password to manage companies",
-            )
         return identity
 
     return checker
+
+
+def _password_login_required(what: str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=f"API tokens are for company work; log in with your password to {what}",
+    )
+
+
+async def get_password_login(
+    identity: Annotated[AuthenticatedUser, Depends(get_identity)],
+) -> AuthenticatedUser:
+    """The caller, logged in with a password (JWT), not an API token. For managing
+    API tokens: a token must not mint, list or revoke tokens (a leaked token could
+    otherwise outlive its own revocation)."""
+    if identity.token_companies is not None:
+        raise _password_login_required("manage API tokens")
+    return identity

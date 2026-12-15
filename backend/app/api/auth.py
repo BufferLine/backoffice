@@ -9,7 +9,7 @@ from slowapi.util import get_remote_address
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import AuthenticatedUser, get_identity, get_optional_company_user
+from app.api.deps import AuthenticatedUser, get_identity, get_optional_company_user, get_password_login
 from app.models.company import Company
 from app.models.user import api_token_companies
 from app.database import get_db
@@ -123,7 +123,7 @@ async def logout(
 
 @router.get("/api-tokens", response_model=list[ApiTokenResponse])
 async def list_tokens(
-    current_user: Annotated[AuthenticatedUser, Depends(get_identity)],
+    current_user: Annotated[AuthenticatedUser, Depends(get_password_login)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> list[ApiTokenResponse]:
     """List all API tokens for the current user (excluding revoked), with their company filter."""
@@ -152,17 +152,15 @@ async def list_tokens(
 @router.post("/api-tokens", response_model=ApiTokenCreated, status_code=status.HTTP_201_CREATED)
 async def create_token(
     body: ApiTokenCreate,
-    current_user: Annotated[AuthenticatedUser, Depends(get_identity)],
+    current_user: Annotated[AuthenticatedUser, Depends(get_password_login)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiTokenCreated:
     """Create a token whose company filter is ``companies`` (default: your only company).
 
     The token then reaches a company only while it is in the filter and you still belong
-    to it. A token cannot make a token for companies outside its own filter.
+    to it. Needs a password login: tokens do not manage tokens.
     """
     mine = [m.company for m in await list_memberships(db, current_user.id)]
-    if current_user.token_companies is not None:
-        mine = [c for c in mine if c.id in current_user.token_companies]
     if body.companies:
         chosen = []
         for requested in body.companies:
@@ -201,7 +199,7 @@ async def create_token(
 @router.delete("/api-tokens/{token_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def revoke_token(
     token_id: uuid.UUID,
-    current_user: Annotated[AuthenticatedUser, Depends(get_identity)],
+    current_user: Annotated[AuthenticatedUser, Depends(get_password_login)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> None:
     result = await db.execute(

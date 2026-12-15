@@ -9,6 +9,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AuthenticatedUser, get_current_user, get_identity, require_group_admin
@@ -95,8 +96,12 @@ async def update(
     admin: Annotated[AuthenticatedUser, Depends(require_group_admin())],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> CompanyResponse:
-    """Rename, or deactivate (no one can act for an inactive company) / reactivate."""
+    """Rename, change the code, or deactivate (no one can act for an inactive company) / reactivate."""
     company = await _company_or_404(db, code)
+    if body.code is not None and body.code != company.code:
+        if await get_company(db, body.code) is not None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Company code '{body.code}' is taken")
+        company.code = body.code
     if body.name is not None:
         company.name = body.name
     if body.is_active is not None:
@@ -129,6 +134,11 @@ async def add_member(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Role '{body.role}' not found")
     user = (await db.execute(select(User).where(User.email == body.email))).scalar_one_or_none()
     created = False
+    if user is not None and (body.name or body.password):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="A user with this email already exists; omit name and password to add them",
+        )
     if user is None:
         if not (body.name and body.password):
             raise HTTPException(
@@ -137,7 +147,11 @@ async def add_member(
             )
         user = User(email=body.email, name=body.name, password_hash=hash_password(body.password), is_active=True)
         db.add(user)
-        await db.flush()
+        try:
+            async with db.begin_nested():
+                await db.flush()
+        except IntegrityError:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A user with this email already exists")
         created = True
 
     if await grant_role(db, user.id, role.id, company.id):

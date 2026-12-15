@@ -255,6 +255,20 @@ async def test_company_admins_cannot_reach_other_companies_users(client: AsyncCl
     resp = await client.delete(f"/api/users/{a_user}/roles/{viewer}", headers=hb)
     assert resp.status_code == 200, resp.text
 
+    # Nobody outside the group admins picks up a user who belongs to no company, by id or email.
+    loner = await _new_user(f"loner-{uuid.uuid4().hex[:6]}@test.com")
+    assert (await client.post(f"/api/users/{loner}/roles", json={"role_id": str(viewer)}, headers=hb)).status_code == 404
+    # A company admin's new users join with a role (none would leave them in no company).
+    resp = await client.post("/api/users/invite",
+                             json={"email": f"new-{uuid.uuid4().hex[:6]}@test.com", "name": "N", "password": "password123"},
+                             headers=hb)
+    assert resp.status_code == 422 and "role_id" in resp.json()["detail"]
+    # add-member never silently ignores a name/password for an existing user.
+    resp = await client.post(f"/api/companies/{ctx['b']}/members",
+                             json={"email": a_only, "role": "viewer", "name": "X", "password": "password123"},
+                             headers=group)
+    assert resp.status_code == 409
+
     # A group admin who works in B only cannot be locked out by B's admin.
     g2 = await _new_user(f"g2-{uuid.uuid4().hex[:6]}@test.com", group_admin=True)
     async with ApiSessionLocal() as s:
@@ -294,11 +308,26 @@ async def test_api_tokens_carry_a_company_filter(client: AsyncClient):
     me = (await client.get("/api/auth/me", headers=only_a)).json()
     assert me["company"]["code"] == a and [c["code"] for c in me["companies"]] == [a]
     assert [c["code"] for c in (await client.get("/api/companies", headers=only_a)).json()] == [a]
-    # A token cannot issue a wider token.
-    assert (await new_token([a, b], headers=only_a)).status_code == 403
-    # Managing the group needs a password login.
+    # Tokens do not manage tokens (a leaked token could outlive its own revocation).
+    assert (await new_token([a], headers=only_a)).status_code == 403
+    assert (await client.get("/api/auth/api-tokens", headers=only_a)).status_code == 403
+    # A group admin's token carries no group authority: no companies, no other companies' staff.
+    assert me["is_group_admin"] is False
     resp = await client.post("/api/companies", json={"code": "via-token", "name": "No"}, headers=only_a)
     assert resp.status_code == 403 and "log in" in resp.json()["detail"]
+    b_staff = f"b-staff-{uuid.uuid4().hex[:6]}@test.com"
+    resp = await client.post(f"/api/companies/{b}/members",
+                             json={"email": b_staff, "role": "viewer", "name": "B Staff", "password": "password123"},
+                             headers=group)
+    assert resp.status_code == 200, resp.text
+    async with ApiSessionLocal() as s:
+        viewer = (await s.execute(select(Role.id).where(Role.name == "viewer"))).scalar_one()
+        b_staff_id = (await s.execute(select(User.id).where(User.email == b_staff))).scalar_one()
+    resp = await client.post("/api/users/invite", json={"email": b_staff, "name": "x", "role_id": str(viewer)},
+                             headers=only_a)
+    assert resp.status_code == 409  # as for any company admin
+    assert (await client.post(f"/api/users/{b_staff_id}/roles", json={"role_id": str(viewer)},
+                              headers=only_a)).status_code == 404
 
     # Filter of two: choose per request, as the user would.
     resp = await new_token([a, b])
@@ -334,6 +363,20 @@ async def test_only_group_admins_manage_companies(client: AsyncClient):
     assert resp.status_code == 403
     resp = await client.patch(f"/api/companies/{ctx['b']}", json={"is_active": True}, headers=ctx["group"])
     assert resp.json()["is_active"] is True
+
+
+@pytest.mark.asyncio
+async def test_company_code_can_change(client: AsyncClient):
+    group, old, new = ctx["group"], ctx["b"], f"{ctx['b']}-x"
+    assert (await client.patch(f"/api/companies/{old}", json={"code": ctx["a"]}, headers=group)).status_code == 409
+    assert (await client.patch(f"/api/companies/{old}", json={"code": "Bad Code!"}, headers=group)).status_code == 422
+    resp = await client.patch(f"/api/companies/{old}", json={"code": new}, headers=group)
+    assert resp.status_code == 200 and resp.json()["code"] == new
+    try:
+        assert (await client.get("/api/clients", headers={**group, "X-Company": new})).status_code == 200
+        assert (await client.get("/api/clients", headers={**group, "X-Company": old})).status_code == 403
+    finally:
+        await client.patch(f"/api/companies/{new}", json={"code": old}, headers=group)
 
 
 @pytest.mark.asyncio
