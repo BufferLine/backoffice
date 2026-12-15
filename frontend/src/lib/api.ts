@@ -9,6 +9,13 @@ export class ApiError extends Error {
   }
 }
 
+function isCompanyChoiceError(status: number, detail: string): boolean {
+  return (
+    (status === 400 && detail.includes("several companies")) ||
+    (status === 403 && detail.startsWith("No access to company"))
+  );
+}
+
 export async function apiFetch<T>(
   path: string,
   options?: RequestInit,
@@ -40,6 +47,13 @@ export async function apiFetch<T>(
       detail = body.detail || JSON.stringify(body);
     } catch {
       // ignore parse errors
+    }
+    if (typeof window !== "undefined" && isCompanyChoiceError(res.status, detail)) {
+      // The stored company is no longer ours, or one must be chosen: go pick one.
+      localStorage.removeItem("company");
+      if (window.location.pathname !== "/settings") {
+        window.location.assign("/settings");
+      }
     }
     throw new ApiError(res.status, detail);
   }

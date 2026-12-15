@@ -105,6 +105,10 @@ export default function SettingsPage() {
     async function loadAccount() {
       try {
         const data = await api.get<Me>("/api/auth/me");
+        const stored = localStorage.getItem("company");
+        if (stored && !data.companies.some((c) => c.code === stored)) {
+          localStorage.removeItem("company"); // removed from it, or it was deactivated
+        }
         if (!cancelled) {
           setMe(data);
         }
@@ -165,7 +169,9 @@ export default function SettingsPage() {
       <div className="mx-auto flex max-w-7xl flex-col gap-8">
         {me && me.companies.length > 1 && (
           <label className="flex items-center gap-3 text-sm">
-            <span className="font-medium">Company</span>
+            <span className="font-medium">
+              {me.company ? "Company" : "Choose the company to work in"}
+            </span>
             <select
               className="rounded-lg border px-3 py-2"
               value={me.company?.code ?? ""}

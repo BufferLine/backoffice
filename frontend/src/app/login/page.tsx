@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
-import type { AuthTokens } from "@/lib/types";
+import type { AuthTokens, Me } from "@/lib/types";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -25,7 +25,11 @@ export default function LoginPage() {
       if (data.refresh_token) {
         localStorage.setItem("refresh_token", data.refresh_token);
       }
-      router.push("/");
+      // A company chosen by whoever used this browser before is not ours.
+      localStorage.removeItem("company");
+      const me = await api.get<Me>("/api/auth/me");
+      // One company: nothing to choose. Several: pick one first.
+      router.push(me.companies.length > 1 ? "/settings" : "/");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Login failed");
     } finally {
