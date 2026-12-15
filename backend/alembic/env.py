@@ -32,6 +32,25 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
+def _secure_tenant_tables(connection) -> None:
+    """Re-apply company isolation after every migration run, so a table a later
+    migration adds with company_id gets its RLS policy, grants and composite keys
+    even if that migration forgot. Idempotent; a no-op before multi-company."""
+    from sqlalchemy import text
+
+    from app.tenancy import GLOBAL_TABLES, apply_tenant_security
+
+    if connection.execute(text("SELECT to_regclass('public.companies')")).scalar() is None:
+        return
+    scoped = {
+        row[0] for row in connection.execute(text(
+            "SELECT table_name FROM information_schema.columns "
+            "WHERE table_schema = 'public' AND column_name = 'company_id'"
+        ))
+    }
+    apply_tenant_security(connection, scoped - GLOBAL_TABLES, GLOBAL_TABLES)
+
+
 def do_run_migrations(connection):
     context.configure(
         connection=connection,
@@ -40,6 +59,7 @@ def do_run_migrations(connection):
     )
     with context.begin_transaction():
         context.run_migrations()
+        _secure_tenant_tables(connection)
 
 
 async def run_async_migrations() -> None:

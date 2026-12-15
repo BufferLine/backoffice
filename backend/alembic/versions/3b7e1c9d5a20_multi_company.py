@@ -52,11 +52,12 @@ UNIQUE_CONSTRAINTS = [
     ("integration_configs", "uq_integration_configs_provider_key", ["provider", "config_key"]),
     ("export_packs", "uq_export_packs_month_version", ["month", "version"]),
 ]
-# (index, column expression, partial condition)
-PAYMENT_INDEXES = [
-    ("uq_payments_tx_hash_not_null", "tx_hash", "tx_hash IS NOT NULL"),
-    ("uq_payments_tx_hash_lower", "lower(tx_hash)", "tx_hash IS NOT NULL"),
-    ("uq_payments_reference_number_not_null", "reference_number", "reference_number IS NOT NULL"),
+# (table, index, column expression, partial condition)
+PARTIAL_UNIQUE_INDEXES = [
+    ("payments", "uq_payments_tx_hash_not_null", "tx_hash", "tx_hash IS NOT NULL"),
+    ("payments", "uq_payments_tx_hash_lower", "lower(tx_hash)", "tx_hash IS NOT NULL"),
+    ("payments", "uq_payments_reference_number_not_null", "reference_number", "reference_number IS NOT NULL"),
+    ("payroll_runs", "uq_payroll_runs_document_number_not_null", "document_number", "document_number IS NOT NULL"),
 ]
 
 
@@ -107,9 +108,9 @@ def upgrade() -> None:
     for table, name, cols in UNIQUE_CONSTRAINTS:
         op.drop_constraint(name, table, type_="unique")
         op.create_unique_constraint(name, table, ["company_id", *cols])
-    for name, expr, where in PAYMENT_INDEXES:
+    for table, name, expr, where in PARTIAL_UNIQUE_INDEXES:
         op.execute(f"DROP INDEX IF EXISTS {name}")
-        op.execute(f"CREATE UNIQUE INDEX {name} ON payments (company_id, {expr}) WHERE {where}")
+        op.execute(f"CREATE UNIQUE INDEX {name} ON {table} (company_id, {expr}) WHERE {where}")
 
     # Membership: role assignments become per company.
     op.add_column("user_roles", sa.Column("company_id", postgresql.UUID(as_uuid=True), nullable=True))
@@ -157,6 +158,8 @@ def downgrade() -> None:
         WHERE n.nspname = 'public' AND c.contype = 'u' AND c.conname LIKE 'uq\\_%company\\_id\\_id%'
     """)).all():
         op.drop_constraint(row.conname, row.relname, type_="unique")
+    # RLS itself stays enabled, as d6e7f8a9b0c1 left it. The backoffice_tenant role
+    # is kept: it is cluster-wide and other databases may still use it.
     for table in TENANT_TABLES:
         op.execute(f'DROP POLICY IF EXISTS company_isolation ON "{table}"')
     for table in GLOBAL_TABLES:
@@ -168,9 +171,9 @@ def downgrade() -> None:
     op.drop_column("user_roles", "company_id")
     op.create_primary_key("user_roles_pkey", "user_roles", ["user_id", "role_id"])
 
-    for name, expr, where in PAYMENT_INDEXES:
+    for table, name, expr, where in PARTIAL_UNIQUE_INDEXES:
         op.execute(f"DROP INDEX IF EXISTS {name}")
-        op.execute(f"CREATE UNIQUE INDEX {name} ON payments ({expr}) WHERE {where}")
+        op.execute(f"CREATE UNIQUE INDEX {name} ON {table} ({expr}) WHERE {where}")
     for table, name, cols in UNIQUE_CONSTRAINTS:
         op.drop_constraint(name, table, type_="unique")
         op.create_unique_constraint(name, table, cols)

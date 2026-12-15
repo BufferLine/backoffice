@@ -1,7 +1,7 @@
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import Date, ForeignKey, Integer, Numeric, String, Text, UniqueConstraint
+from sqlalchemy import Date, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
@@ -41,6 +41,14 @@ class PayrollRun(CompanyScoped, Base):
     __table_args__ = (
         UniqueConstraint("company_id", "idempotency_key", name="uq_payroll_runs_idempotency_key"),
         UniqueConstraint("employee_id", "month", name="uq_payroll_runs_employee_month"),
+        # Payslip numbers (BL-PS-YYYY-NNNN) restart for each company.
+        Index(
+            "uq_payroll_runs_document_number_not_null",
+            "company_id",
+            "document_number",
+            unique=True,
+            postgresql_where=text("document_number IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
