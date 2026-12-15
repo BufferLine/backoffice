@@ -52,7 +52,11 @@ function SetupForm() {
       if (data.refresh_token) {
         localStorage.setItem("refresh_token", data.refresh_token);
       }
-      startCompanySession();
+      try {
+        startCompanySession((await api.get<{ id: string }>("/api/auth/me")).id);
+      } catch {
+        // The account exists and we are signed in; the company choice can wait.
+      }
       router.push("/");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Setup failed");

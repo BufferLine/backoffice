@@ -2,9 +2,9 @@
 // choice). Kept per tab, so switching company in one tab never sends another tab's open
 // form to a different company; a new tab starts from the last choice.
 //
-// A choice belongs to the sign-in that made it: signing in (in any tab) starts a new
-// "owner", and a tab whose stored choice was made under another one drops it, so a tab
-// left open never acts for the previous user's company.
+// A choice belongs to the user who made it: when another user signs in (in any tab), a
+// tab whose stored choice was made by someone else drops it, so a tab left open never
+// acts for the previous user's company. The same user signing in again keeps every tab's.
 const KEY = "company";
 const OWNER = "company-owner";
 const EVENT = "company-change";
@@ -40,9 +40,10 @@ export function clearCompany(): void {
   window.dispatchEvent(new Event(EVENT));
 }
 
-/** After signing in: forget every tab's choice made under an earlier sign-in. */
-export function startCompanySession(): void {
-  localStorage.setItem(OWNER, crypto.randomUUID());
+/** After signing in as userId: forget every tab's choice made by another user. */
+export function startCompanySession(userId: string): void {
+  if (localStorage.getItem(OWNER) === userId) return;
+  localStorage.setItem(OWNER, userId);
   clearCompany();
 }
 

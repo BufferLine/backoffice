@@ -26,9 +26,9 @@ export default function LoginPage() {
       if (data.refresh_token) {
         localStorage.setItem("refresh_token", data.refresh_token);
       }
-      // A company chosen by whoever used this browser before (in any tab) is not ours.
-      startCompanySession();
       const me = await api.get<Me>("/api/auth/me");
+      // A company chosen by whoever used this browser before (in any tab) is not ours.
+      startCompanySession(me.id);
       // One company: nothing to choose. Several: pick one first.
       router.push(me.companies.length > 1 ? "/settings" : "/");
     } catch (err) {
