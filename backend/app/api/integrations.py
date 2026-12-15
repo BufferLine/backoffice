@@ -57,7 +57,8 @@ async def receive_webhook(
     if company is None:
         return JSONResponse(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            content={"error": "Integrations are not assigned to a company (set INTEGRATIONS_COMPANY)"},
+            content={"error": "The company owning the integration credentials is inactive or unknown "
+                              "(INTEGRATIONS_COMPANY, else the first company created)"},
         )
     await set_company_context(db, company.id)
 

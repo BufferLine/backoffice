@@ -59,6 +59,13 @@ async def _setup_company(db: AsyncSession, name: str, code: Optional[str] = None
     companies = await list_companies(db)
     if companies:
         company = companies[0]
+        if code and code != company.code:
+            # Setup was started before with another code; say so instead of ignoring it.
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"Setup already created company '{company.code}'; finish setup, then change "
+                       f"the code with: acct company update {company.code} --code {code}",
+            )
     else:
         company = Company(code=code or code_from_name(name), name=name, is_active=True)
         db.add(company)

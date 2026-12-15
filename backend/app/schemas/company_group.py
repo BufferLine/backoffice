@@ -35,6 +35,15 @@ class CompanyCreate(BaseModel):
 class CompanyUpdate(BaseModel):
     name: str | None = None
     is_active: bool | None = None
+    # New short code. Memberships, tokens and data refer to the company by id and keep
+    # working; things that name the old code (--company, ACCT_COMPANY, profile defaults,
+    # INTEGRATIONS_COMPANY) must be updated.
+    code: str | None = None
+
+    @field_validator("code")
+    @classmethod
+    def check_new_code(cls, v: str | None) -> str | None:
+        return None if v is None else validate_code(v)
 
 
 class MemberAdd(BaseModel):

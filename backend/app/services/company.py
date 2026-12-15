@@ -90,7 +90,7 @@ async def resolve_membership(
         return memberships[0]
     if not memberships:
         if allowed is not None:
-            raise CompanyAccessError("This API token's companies are no longer yours")
+            raise CompanyAccessError("This API token's companies are inactive or no longer yours")
         raise CompanyAccessError("You are not a member of any company")
     codes = ", ".join(m.company.code for m in memberships)
     raise CompanySelectionRequired(

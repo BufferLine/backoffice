@@ -88,7 +88,8 @@ async def _run_sync_job(provider_name: str, capability: str) -> None:
         company = await integration_company(db)
         if company is None:
             logger.warning(
-                "Skipping sync %s/%s: integrations are not assigned to a company (set INTEGRATIONS_COMPANY)",
+                "Skipping sync %s/%s: the company owning the integration credentials is inactive or unknown "
+                "(INTEGRATIONS_COMPANY, else the first company created)",
                 provider_name, capability,
             )
             return
