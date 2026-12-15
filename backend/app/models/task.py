@@ -7,9 +7,10 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 
 from app.database import Base
+from app.models.mixins import CompanyScoped
 
 
-class TaskTemplate(Base):
+class TaskTemplate(CompanyScoped, Base):
     __tablename__ = "task_templates"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -36,7 +37,7 @@ class TaskTemplate(Base):
     instances = relationship("TaskInstance", back_populates="template")
 
 
-class TaskInstance(Base):
+class TaskInstance(CompanyScoped, Base):
     __tablename__ = "task_instances"
 
     __table_args__ = (

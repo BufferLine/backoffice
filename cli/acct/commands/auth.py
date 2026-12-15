@@ -1,4 +1,3 @@
-from typing import Optional
 
 import typer
 
@@ -8,6 +7,30 @@ from acct.config import clear_credentials, get_api_url, save_credentials
 from acct.formatters import print_json, print_success, print_table, print_error
 
 app = typer.Typer(help="Authentication commands")
+
+
+def _company_hint() -> None:
+    """After login: say which company commands act for, or that one must be chosen."""
+    try:
+        me = api_get("/api/auth/me")
+    except (Exception, SystemExit):
+        return
+    companies = me.get("companies") or []
+    codes = [c["code"] for c in companies]
+    chosen = config.current_company()
+    if chosen and chosen not in codes:
+        config.save_default_company(None)
+        chosen = None
+    if len(codes) == 1:
+        typer.echo(f"Company: {codes[0]} ({companies[0]['name']})")
+    elif len(codes) > 1:
+        if chosen:
+            typer.echo(f"Acting for company {chosen}. Your companies: {', '.join(codes)}")
+        else:
+            typer.echo(
+                f"You belong to {len(codes)} companies: {', '.join(codes)}. "
+                "Pass --company CODE on each command, or run 'acct company use CODE'."
+            )
 
 
 @app.command()
@@ -30,6 +53,7 @@ def login(
         # Verify the token works
         data = api_get("/api/auth/me")
         print_success(f"Logged in as {data['email']} (via API token){where}")
+        _company_hint()
     elif email and password:
         save_credentials("", api_url)
         resp = api_post("/api/auth/login", json_data={"email": email, "password": password})
@@ -37,6 +61,7 @@ def login(
         refresh_token = resp.get("refresh_token")
         save_credentials(access_token, api_url, refresh_token=refresh_token)
         print_success(f"Logged in as {email}{where}")
+        _company_hint()
     else:
         # Interactive prompts
         if not email:
@@ -49,6 +74,7 @@ def login(
         refresh_token = resp.get("refresh_token")
         save_credentials(access_token, api_url, refresh_token=refresh_token)
         print_success(f"Logged in as {email}{where}")
+        _company_hint()
 
 
 @app.command()
@@ -61,7 +87,8 @@ def logout() -> None:
 @app.command()
 def whoami() -> None:
     """Show current user info."""
-    typer.echo(f"Profile: {config.current_profile()} · Server: {get_api_url()}", err=True)
+    company = config.current_company() or "(your only company)"
+    typer.echo(f"Profile: {config.current_profile()} · Server: {get_api_url()} · Company: {company}", err=True)
     data = api_get("/api/auth/me")
     print_json(data)
 

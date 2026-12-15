@@ -7,9 +7,10 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 
 from app.database import Base
+from app.models.mixins import CompanyScoped
 
 
-class JournalEntry(Base):
+class JournalEntry(CompanyScoped, Base):
     __tablename__ = "journal_entries"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -37,7 +38,7 @@ class JournalEntry(Base):
     creator = relationship("User", foreign_keys=[created_by])
 
 
-class JournalLine(Base):
+class JournalLine(CompanyScoped, Base):
     __tablename__ = "journal_lines"
     __table_args__ = (
         CheckConstraint(

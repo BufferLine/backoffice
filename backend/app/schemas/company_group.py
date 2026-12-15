@@ -1,0 +1,42 @@
+import uuid
+from datetime import datetime
+
+from pydantic import BaseModel, EmailStr, field_validator
+
+from app.services.company import validate_code
+
+
+class CompanyResponse(BaseModel):
+    id: uuid.UUID
+    code: str
+    name: str
+    is_active: bool
+    created_at: datetime
+    # Your roles there; empty for a company you only see as a group administrator.
+    roles: list[str] = []
+
+    model_config = {"from_attributes": True}
+
+
+class CompanyCreate(BaseModel):
+    code: str
+    name: str
+    legal_name: str | None = None
+    uen: str | None = None
+    jurisdiction: str = "SG"
+    default_currency: str | None = None
+
+    @field_validator("code")
+    @classmethod
+    def check_code(cls, v: str) -> str:
+        return validate_code(v)
+
+
+class CompanyUpdate(BaseModel):
+    name: str | None = None
+    is_active: bool | None = None
+
+
+class MemberAdd(BaseModel):
+    email: EmailStr
+    role: str  # role name, e.g. "accountant"

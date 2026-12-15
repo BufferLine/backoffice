@@ -27,6 +27,8 @@ from app.schemas.integration import (
 )
 from app.services import integration as integration_svc
 from app.services import webhook as webhook_svc
+from app.services.company import integration_company
+from app.tenancy import set_company_context
 
 router = APIRouter()
 
@@ -50,6 +52,15 @@ async def receive_webhook(
     except KeyError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown provider: {provider}")
 
+    # Webhooks are signed with the server's credentials, so they belong to their company.
+    company = await integration_company(db)
+    if company is None:
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"error": "Integrations are not assigned to a company (set INTEGRATIONS_COMPANY)"},
+        )
+    await set_company_context(db, company.id)
+
     result, http_status = await webhook_svc.process_webhook(db, provider, body, headers)
 
     if http_status == status.HTTP_401_UNAUTHORIZED:
@@ -61,6 +72,21 @@ async def receive_webhook(
 
 
 # --- Integration management endpoints ---
+
+
+async def _owns_credentials(db: AsyncSession, current_user: AuthenticatedUser) -> bool:
+    company = await integration_company(db)
+    return company is not None and company.id == current_user.company_id
+
+
+async def _require_credentials(db: AsyncSession, current_user: AuthenticatedUser) -> None:
+    """The server's provider credentials may only act for the company they belong to."""
+    if not await _owns_credentials(db, current_user):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This server's integration credentials do not belong to this company "
+                   "(see INTEGRATIONS_COMPANY); per-company credentials are not supported yet",
+        )
 
 def _is_configured(provider_name: str) -> bool:
     """Whether the static credentials a provider needs are present in settings."""
@@ -78,12 +104,14 @@ def _is_configured(provider_name: str) -> bool:
 @router.get("/integrations", response_model=ProviderListResponse)
 async def list_integrations(
     current_user: Annotated[AuthenticatedUser, Depends(require_permission("integration:read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ProviderListResponse:
     import app.integrations.providers  # noqa: F401
 
+    owns = await _owns_credentials(db, current_user)
     providers = []
     for p in list_providers():
-        configured = _is_configured(p.name)
+        configured = owns and _is_configured(p.name)
 
         providers.append(
             ProviderCapabilityInfo(
@@ -101,6 +129,7 @@ async def list_integrations(
 async def get_integration(
     provider: str,
     current_user: Annotated[AuthenticatedUser, Depends(require_permission("integration:read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ProviderCapabilityInfo:
     import app.integrations.providers  # noqa: F401
 
@@ -109,7 +138,7 @@ async def get_integration(
     except KeyError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown provider: {provider}")
 
-    configured = _is_configured(p.name)
+    configured = await _owns_credentials(db, current_user) and _is_configured(p.name)
 
     return ProviderCapabilityInfo(
         name=p.name,
@@ -123,8 +152,10 @@ async def get_integration(
 async def test_integration(
     provider: str,
     current_user: Annotated[AuthenticatedUser, Depends(require_permission("integration:write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> TestConnectionResponse:
     import app.integrations.providers  # noqa: F401
+    await _require_credentials(db, current_user)
 
     try:
         p = get_provider(provider)
@@ -152,6 +183,7 @@ async def trigger_sync(
         get_provider(provider)
     except KeyError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown provider: {provider}")
+    await _require_credentials(db, current_user)
 
     try:
         # A manual sync always runs, even while repeated failures pause the scheduled one.
@@ -204,8 +236,10 @@ async def create_payment_link(
     provider: str,
     data: PaymentLinkRequest,
     current_user: Annotated[AuthenticatedUser, Depends(require_permission("integration:write"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> PaymentLinkResponse:
     import app.integrations.providers  # noqa: F401
+    await _require_credentials(db, current_user)
 
     try:
         p = get_provider(provider)

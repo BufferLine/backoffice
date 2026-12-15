@@ -90,9 +90,10 @@ class TestUserCreate:
         with pytest.raises(ValidationError):
             UserCreate(email="alice@example.com", password="securepass")
 
-    def test_missing_password_raises(self):
-        with pytest.raises(ValidationError):
-            UserCreate(email="alice@example.com", name="Alice")
+    def test_missing_password_is_allowed(self):
+        # Adding an existing group user to a company sends no password; the
+        # invite endpoint still requires one for a new user (422).
+        assert UserCreate(email="alice@example.com", name="Alice").password is None
 
 
 # ---------------------------------------------------------------------------

@@ -71,7 +71,7 @@ async def _accountant_headers(client, admin_headers):
     assert (await client.post(f"/api/users/{user_id}/roles", json={"role_id": str(role_id)}, headers=admin_headers)).status_code == 200
     perms = next(p for name, _, p in _DEFAULT_ROLES if name == "accountant")
     assert "invoice:backdate" not in perms
-    return {"Authorization": f"Bearer {create_access_token(uuid.UUID(user_id), perms)}"}
+    return {"Authorization": f"Bearer {create_access_token(uuid.UUID(user_id))}"}
 
 
 @pytest.mark.asyncio

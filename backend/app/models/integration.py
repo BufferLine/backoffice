@@ -7,14 +7,15 @@ from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql import func
 
 from app.database import Base
+from app.models.mixins import CompanyScoped
 
 
-class IntegrationEvent(Base):
+class IntegrationEvent(CompanyScoped, Base):
     """Log of all inbound webhook events and outbound sync events."""
 
     __tablename__ = "integration_events"
     __table_args__ = (
-        UniqueConstraint("provider", "provider_event_id", name="uq_integration_events_provider_event"),
+        UniqueConstraint("company_id", "provider", "provider_event_id", name="uq_integration_events_provider_event"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -32,13 +33,13 @@ class IntegrationEvent(Base):
     )
 
 
-class IntegrationSyncState(Base):
+class IntegrationSyncState(CompanyScoped, Base):
     """Tracks sync progress per provider per capability (and optionally per account)."""
 
     __tablename__ = "integration_sync_states"
     __table_args__ = (
         UniqueConstraint(
-            "provider", "capability", "account_id",
+            "company_id", "provider", "capability", "account_id",
             name="uq_integration_sync_states_provider_cap_account",
         ),
     )
@@ -57,7 +58,7 @@ class IntegrationSyncState(Base):
     last_failed_at: Mapped[datetime | None] = mapped_column(TIMESTAMP(timezone=True), nullable=True)
 
 
-class IntegrationConfig(Base):
+class IntegrationConfig(CompanyScoped, Base):
     """Runtime config for dynamic integration values (OAuth tokens, tenant IDs, etc.).
 
     Note: v1 stores values as plaintext. Encryption at rest is a planned follow-up.
@@ -65,7 +66,7 @@ class IntegrationConfig(Base):
 
     __tablename__ = "integration_configs"
     __table_args__ = (
-        UniqueConstraint("provider", "config_key", name="uq_integration_configs_provider_key"),
+        UniqueConstraint("company_id", "provider", "config_key", name="uq_integration_configs_provider_key"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

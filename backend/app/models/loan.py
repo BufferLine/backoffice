@@ -7,9 +7,10 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 
 from app.database import Base
+from app.models.mixins import CompanyScoped
 
 
-class Loan(Base):
+class Loan(CompanyScoped, Base):
     """Shareholder loans, director loans, bank loans, etc."""
 
     __tablename__ = "loans"

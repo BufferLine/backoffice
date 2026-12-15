@@ -9,7 +9,7 @@ from slowapi.util import get_remote_address
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import AuthenticatedUser, get_current_user
+from app.api.deps import AuthenticatedUser, get_identity, get_optional_company_user
 from app.database import get_db
 from app.models.user import ApiToken, User
 from app.schemas.user import (
@@ -17,8 +17,10 @@ from app.schemas.user import (
     ApiTokenCreated,
     ApiTokenResponse,
     LoginRequest,
+    CompanyBrief,
     LoginResponse,
     MeResponse,
+    MembershipBrief,
     RefreshRequest,
     RoleResponse,
 )
@@ -27,9 +29,9 @@ from app.services.auth import (
     create_access_token,
     create_api_token,
     create_refresh_token,
-    get_user_permissions,
     verify_token,
 )
+from app.services.company import list_memberships
 
 router = APIRouter()
 limiter = Limiter(key_func=get_remote_address)
@@ -49,8 +51,7 @@ async def login(
             detail="Invalid email or password",
         )
 
-    permissions = await get_user_permissions(db, user.id)
-    access_token = create_access_token(user.id, permissions)
+    access_token = create_access_token(user.id)
     refresh_token = create_refresh_token(user.id)
 
     return LoginResponse(
@@ -99,8 +100,7 @@ async def refresh(
             detail="User not found or inactive",
         )
 
-    permissions = await get_user_permissions(db, user_id)
-    new_access_token = create_access_token(user_id, permissions)
+    new_access_token = create_access_token(user_id)
     new_refresh_token = create_refresh_token(user_id)
 
     return LoginResponse(
@@ -112,7 +112,7 @@ async def refresh(
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 async def logout(
-    current_user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    current_user: Annotated[AuthenticatedUser, Depends(get_identity)],
 ) -> None:
     # JWT tokens are stateless; no server-side revocation for JWT-based sessions.
     # API token revocation is handled via DELETE /api/auth/api-tokens/{id}.
@@ -121,7 +121,7 @@ async def logout(
 
 @router.get("/api-tokens", response_model=list[ApiTokenResponse])
 async def list_tokens(
-    current_user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    current_user: Annotated[AuthenticatedUser, Depends(get_identity)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> list[ApiTokenResponse]:
     """List all API tokens for the current user (excluding revoked)."""
@@ -136,7 +136,7 @@ async def list_tokens(
 @router.post("/api-tokens", response_model=ApiTokenCreated, status_code=status.HTTP_201_CREATED)
 async def create_token(
     body: ApiTokenCreate,
-    current_user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    current_user: Annotated[AuthenticatedUser, Depends(get_identity)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiTokenCreated:
     raw_token, api_token = await create_api_token(
@@ -157,7 +157,7 @@ async def create_token(
 @router.delete("/api-tokens/{token_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def revoke_token(
     token_id: uuid.UUID,
-    current_user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    current_user: Annotated[AuthenticatedUser, Depends(get_identity)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> None:
     result = await db.execute(
@@ -185,8 +185,12 @@ async def revoke_token(
 
 @router.get("/me", response_model=MeResponse)
 async def me(
-    current_user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+    current_user: Annotated[AuthenticatedUser, Depends(get_optional_company_user)],
+    db: Annotated[AsyncSession, Depends(get_db)],
 ) -> MeResponse:
+    """Who you are, the companies you belong to, and your roles and permissions in the
+    company this request acts for (none when you belong to several and named none)."""
+    memberships = await list_memberships(db, current_user.id)
     return MeResponse(
         id=current_user.id,
         email=current_user.email,
@@ -202,6 +206,17 @@ async def me(
             for r in current_user.roles
         ],
         permissions=current_user.permissions,
+        is_group_admin=current_user.is_group_admin,
+        company=CompanyBrief.model_validate(current_user.company) if current_user.company else None,
+        companies=[
+            MembershipBrief(
+                id=m.company.id,
+                code=m.company.code,
+                name=m.company.name,
+                roles=[r.name for r in m.roles],
+            )
+            for m in memberships
+        ],
         created_at=current_user.created_at,
         updated_at=current_user.updated_at,
     )

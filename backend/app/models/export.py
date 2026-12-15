@@ -7,12 +7,13 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 
 from app.database import Base
+from app.models.mixins import CompanyScoped
 
 
-class ExportPack(Base):
+class ExportPack(CompanyScoped, Base):
     __tablename__ = "export_packs"
     __table_args__ = (
-        UniqueConstraint("month", "version", name="uq_export_packs_month_version"),
+        UniqueConstraint("company_id", "month", "version", name="uq_export_packs_month_version"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

@@ -7,9 +7,10 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 
 from app.database import Base
+from app.models.mixins import CompanyScoped
 
 
-class FxConversion(Base):
+class FxConversion(CompanyScoped, Base):
     __tablename__ = "fx_conversions"
     __table_args__ = (
         Index(

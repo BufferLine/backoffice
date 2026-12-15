@@ -80,8 +80,19 @@ async def _run_sync_job(provider_name: str, capability: str) -> None:
     from app.services.integration import run_sync
     import app.integrations.providers  # noqa: F401 — trigger registration
 
+    from app.services.company import integration_company
+    from app.tenancy import set_company_context
+
     logger.info("Running scheduled sync: %s/%s", provider_name, capability)
     async with AsyncSessionLocal() as db:
+        company = await integration_company(db)
+        if company is None:
+            logger.warning(
+                "Skipping sync %s/%s: integrations are not assigned to a company (set INTEGRATIONS_COMPANY)",
+                provider_name, capability,
+            )
+            return
+        await set_company_context(db, company.id)
         try:
             result = await run_sync(db, provider_name, capability)
             await db.commit()

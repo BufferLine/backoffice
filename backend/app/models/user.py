@@ -16,11 +16,14 @@ role_permissions = Table(
     Column("permission_id", UUID(as_uuid=True), ForeignKey("permissions.id", ondelete="CASCADE"), primary_key=True),
 )
 
+# Membership: a user holds a role in one company. A user with no row for a company cannot
+# see that company at all. Roles and permissions themselves are shared by all companies.
 user_roles = Table(
     "user_roles",
     Base.metadata,
     Column("user_id", UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
     Column("role_id", UUID(as_uuid=True), ForeignKey("roles.id", ondelete="CASCADE"), primary_key=True),
+    Column("company_id", UUID(as_uuid=True), ForeignKey("companies.id", ondelete="CASCADE"), primary_key=True),
 )
 
 
@@ -32,12 +35,14 @@ class User(Base):
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    # Group administrators create companies and can grant membership in any of them.
+    # It gives no access to a company's records by itself: that still needs a role there.
+    is_group_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         TIMESTAMP, nullable=False, server_default=func.now(), onupdate=func.now()
     )
 
-    roles: Mapped[list["Role"]] = relationship("Role", secondary=user_roles, back_populates="users")
     api_tokens: Mapped[list["ApiToken"]] = relationship("ApiToken", back_populates="user")
 
 
@@ -52,7 +57,6 @@ class Role(Base):
     permissions: Mapped[list["Permission"]] = relationship(
         "Permission", secondary=role_permissions, back_populates="roles"
     )
-    users: Mapped[list["User"]] = relationship("User", secondary=user_roles, back_populates="roles")
 
 
 class Permission(Base):

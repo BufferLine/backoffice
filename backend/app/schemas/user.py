@@ -34,8 +34,23 @@ class UserResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class CompanyBrief(BaseModel):
+    id: uuid.UUID
+    code: str
+    name: str
+
+    model_config = {"from_attributes": True}
+
+
+class MembershipBrief(CompanyBrief):
+    roles: list[str]
+
+
 class MeResponse(UserResponse):
-    permissions: list[str]  # "domain:action" strings
+    permissions: list[str]  # "domain:action" strings, in `company`
+    is_group_admin: bool = False
+    company: CompanyBrief | None = None  # the company this request acts for
+    companies: list[MembershipBrief] = []  # every company you belong to
 
 
 def _validate_password(v: str) -> str:
@@ -48,12 +63,16 @@ def _validate_password(v: str) -> str:
 class UserCreate(BaseModel):
     email: EmailStr
     name: str
-    password: str
+    # Required for a new user; ignored when the email already belongs to a user of
+    # another company of the group, who keeps their own password.
+    password: str | None = None
+    # Role in the current company. Needed to add an existing user of the group.
+    role_id: uuid.UUID | None = None
 
     @field_validator("password")
     @classmethod
-    def check_password(cls, v: str) -> str:
-        return _validate_password(v)
+    def check_password(cls, v: str | None) -> str | None:
+        return None if v is None else _validate_password(v)
 
 
 class UserUpdate(BaseModel):

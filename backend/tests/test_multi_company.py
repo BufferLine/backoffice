@@ -1,0 +1,283 @@
+"""Several companies (legal entities) in one system: isolation, membership, selection.
+
+These tests use their own group administrator, so the seeded admin@test.com keeps
+belonging to the test company only (and other modules keep their implicit selection).
+"""
+
+import uuid
+
+import pytest
+from httpx import AsyncClient
+from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError, IntegrityError
+
+from app.database import Base
+from app.models.client import Client
+from app.models.invoice import Invoice
+from app.models.user import Permission, Role, User
+from app.services.auth import create_access_token, hash_password
+from app.tenancy import GLOBAL_TABLES, set_company_context, tenant_table_names
+from tests.conftest import ApiSessionLocal, TEST_COMPANY_CODE
+
+ctx: dict = {}
+
+
+def _bearer(user_id) -> dict:
+    # Minted directly: the login endpoint is rate limited across the whole test run.
+    return {"Authorization": f"Bearer {create_access_token(uuid.UUID(str(user_id)))}"}
+
+
+async def _new_user(email: str, group_admin: bool = False) -> uuid.UUID:
+    async with ApiSessionLocal() as s:
+        user = User(email=email, name=email.split("@")[0], password_hash=hash_password("password123"),
+                    is_active=True, is_group_admin=group_admin)
+        s.add(user)
+        await s.commit()
+        return user.id
+
+
+async def _session_for(company_id):
+    s = ApiSessionLocal()
+    await set_company_context(s, company_id)
+    return s
+
+
+@pytest.mark.asyncio
+async def test_group_admin_creates_companies(client: AsyncClient):
+    gid = await _new_user(f"group-{uuid.uuid4().hex[:6]}@test.com", group_admin=True)
+    ctx["group"], ctx["gid"] = _bearer(gid), gid
+    ctx["a"], ctx["b"] = f"co-a-{uuid.uuid4().hex[:4]}", f"co-b-{uuid.uuid4().hex[:4]}"
+
+    for code, name in ((ctx["a"], "Alpha Pte Ltd"), (ctx["b"], "Beta Foundation")):
+        resp = await client.post(
+            "/api/companies", json={"code": code, "name": name, "uen": "2026A"}, headers=ctx["group"]
+        )
+        assert resp.status_code == 201, resp.text
+        assert resp.json()["roles"] == ["superadmin"]
+        ctx[f"{code}_id"] = resp.json()["id"]
+
+    resp = await client.post("/api/companies", json={"code": ctx["a"], "name": "Dup"}, headers=ctx["group"])
+    assert resp.status_code == 409
+
+    # The new company is ready: settings and compliance tasks exist in it.
+    resp = await client.get("/api/settings/company", headers={**ctx["group"], "X-Company": ctx["b"]})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["legal_name"] == "Beta Foundation"
+
+
+@pytest.mark.asyncio
+async def test_several_companies_need_a_choice(client: AsyncClient):
+    resp = await client.get("/api/clients", headers=ctx["group"])
+    assert resp.status_code == 400
+    assert ctx["a"] in resp.json()["detail"] and ctx["b"] in resp.json()["detail"]
+
+    me = (await client.get("/api/auth/me", headers=ctx["group"])).json()
+    assert me["is_group_admin"] is True
+    assert me["company"] is None and me["permissions"] == []
+    assert {c["code"] for c in me["companies"]} == {ctx["a"], ctx["b"]}
+
+    me = (await client.get("/api/auth/me", headers={**ctx["group"], "X-Company": ctx["a"]})).json()
+    assert me["company"]["code"] == ctx["a"] and "invoice:write" in me["permissions"]
+
+
+@pytest.mark.asyncio
+async def test_single_company_user_needs_no_choice(client: AsyncClient, auth_headers: dict):
+    resp = await client.get("/api/companies/current", headers=auth_headers)
+    assert resp.status_code == 200
+    assert resp.json()["code"] == TEST_COMPANY_CODE
+    # Group admins see every company, but data access still needs membership.
+    listed = (await client.get("/api/companies", headers=auth_headers)).json()
+    assert {ctx["a"], ctx["b"]} <= {c["code"] for c in listed}
+    resp = await client.get("/api/clients", headers={**auth_headers, "X-Company": ctx["a"]})
+    assert resp.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_records_stay_in_their_company(client: AsyncClient):
+    ha, hb = {**ctx["group"], "X-Company": ctx["a"]}, {**ctx["group"], "X-Company": ctx["b"]}
+    resp = await client.post("/api/clients", json={"legal_name": "Alpha's Client", "billing_email": "x@a.com"}, headers=ha)
+    assert resp.status_code == 201, resp.text
+    ctx["client_a"] = resp.json()["id"]
+
+    assert ctx["client_a"] in {c["id"] for c in (await client.get("/api/clients", headers=ha)).json()}
+    assert ctx["client_a"] not in {c["id"] for c in (await client.get("/api/clients", headers=hb)).json()}
+    assert (await client.get(f"/api/clients/{ctx['client_a']}", headers=hb)).status_code == 404
+
+    # An invoice in B cannot use A's client.
+    resp = await client.post(
+        "/api/invoices", json={"client_id": ctx["client_a"], "currency": "SGD", "description": "x"}, headers=hb
+    )
+    assert resp.status_code in (400, 404, 409, 422), resp.text
+
+
+@pytest.mark.asyncio
+async def test_database_enforces_isolation():
+    a, b = uuid.UUID(ctx[f"{ctx['a']}_id"]), uuid.UUID(ctx[f"{ctx['b']}_id"])
+    client_a = uuid.UUID(ctx["client_a"])
+
+    # Reads: another company's rows, or any row with no company chosen, are invisible
+    # even to a query without a company filter.
+    s = await _session_for(b)
+    async with s:
+        assert (await s.execute(select(Client).where(Client.id == client_a))).scalar_one_or_none() is None
+        assert (await s.execute(text("SELECT current_user"))).scalar() == "backoffice_tenant"
+    async with ApiSessionLocal() as s:
+        assert (await s.execute(select(Client))).scalars().all() == []
+
+    # Writes: a row for another company is refused by the policy.
+    s = await _session_for(b)
+    async with s:
+        s.add(Client(legal_name="Smuggled", billing_email="s@x.com", company_id=a))
+        with pytest.raises(DBAPIError, match="row-level security"):
+            await s.flush()
+
+    # References: B's invoice cannot point at A's client (composite foreign key).
+    s = await _session_for(b)
+    async with s:
+        s.add(Invoice(client_id=client_a, currency="SGD", created_by=ctx["gid"]))
+        with pytest.raises(IntegrityError, match="fk_invoices_client_id_company"):
+            await s.flush()
+
+    # Nothing can be written with no company chosen.
+    async with ApiSessionLocal() as s:
+        s.add(Client(legal_name="Orphan", billing_email="o@x.com"))
+        with pytest.raises(RuntimeError, match="no company selected"):
+            await s.flush()
+
+
+@pytest.mark.asyncio
+async def test_unique_numbers_are_per_company():
+    a, b = uuid.UUID(ctx[f"{ctx['a']}_id"]), uuid.UUID(ctx[f"{ctx['b']}_id"])
+    clients = {}
+    for cid in (a, b):
+        s = await _session_for(cid)
+        async with s:
+            c = Client(legal_name="Numbering", billing_email="n@x.com")
+            s.add(c)
+            await s.flush()
+            s.add(Invoice(client_id=c.id, currency="SGD", invoice_number="INV-0001", created_by=ctx["gid"]))
+            await s.commit()
+            clients[cid] = c.id
+
+    s = await _session_for(a)
+    async with s:
+        s.add(Invoice(client_id=clients[a], currency="SGD", invoice_number="INV-0001", created_by=ctx["gid"]))
+        with pytest.raises(IntegrityError, match="uq_invoices_invoice_number"):
+            await s.flush()
+
+
+@pytest.mark.asyncio
+async def test_membership_is_per_company(client: AsyncClient):
+    ha = {**ctx["group"], "X-Company": ctx["a"]}
+    email = f"acct-{uuid.uuid4().hex[:6]}@test.com"
+    async with ApiSessionLocal() as s:
+        viewer = (await s.execute(select(Role.id).where(Role.name == "viewer"))).scalar_one()
+    # A brand-new user needs a password.
+    resp = await client.post(
+        "/api/users/invite", json={"email": email, "name": "Alpha Viewer", "role_id": str(viewer)}, headers=ha
+    )
+    assert resp.status_code == 422, resp.text
+    resp = await client.post(
+        "/api/users/invite",
+        json={"email": email, "name": "Alpha Viewer", "password": "password123", "role_id": str(viewer)},
+        headers=ha,
+    )
+    assert resp.status_code == 201, resp.text
+    uid = resp.json()["id"]
+    assert [r["name"] for r in resp.json()["roles"]] == ["viewer"]
+    member = _bearer(uid)
+
+    # One company: no choice needed; the other company does not exist for them.
+    assert (await client.get("/api/clients", headers=member)).status_code == 200
+    resp = await client.get("/api/clients", headers={**member, "X-Company": ctx["b"]})
+    assert resp.status_code == 403
+    resp = await client.get("/api/clients", headers={**member, "X-Company": "no-such-company"})
+    assert resp.status_code == 403 and resp.json()["detail"] == "No access to company 'no-such-company'"
+    # Viewer: read only.
+    resp = await client.post("/api/clients", json={"legal_name": "N", "billing_email": "n@x.com"}, headers=member)
+    assert resp.status_code == 403
+
+    # B's admin does not see A's members, and cannot change them.
+    hb = {**ctx["group"], "X-Company": ctx["b"]}
+    assert uid not in {u["id"] for u in (await client.get("/api/users", headers=hb)).json()}
+    assert (await client.patch(f"/api/users/{uid}", json={"name": "x"}, headers=hb)).status_code == 404
+
+    # An existing user joins B only with a role; then they hold two memberships.
+    resp = await client.post("/api/users/invite", json={"email": email, "name": "x"}, headers=hb)
+    assert resp.status_code == 409
+    resp = await client.post(
+        "/api/users/invite", json={"email": email, "name": "x", "role_id": str(viewer)}, headers=hb
+    )
+    assert resp.status_code == 201, resp.text
+    assert (await client.get("/api/clients", headers=member)).status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_only_group_admins_manage_companies(client: AsyncClient):
+    uid = await _new_user(f"plain-{uuid.uuid4().hex[:6]}@test.com")
+    resp = await client.post("/api/companies", json={"code": "nope", "name": "Nope"}, headers=_bearer(uid))
+    assert resp.status_code == 403
+    assert (await client.get("/api/companies", headers=_bearer(uid))).json() == []
+
+    resp = await client.patch(f"/api/companies/{ctx['b']}", json={"is_active": False}, headers=ctx["group"])
+    assert resp.status_code == 200 and resp.json()["is_active"] is False
+    resp = await client.get("/api/clients", headers={**ctx["group"], "X-Company": ctx["b"]})
+    assert resp.status_code == 403
+    resp = await client.patch(f"/api/companies/{ctx['b']}", json={"is_active": True}, headers=ctx["group"])
+    assert resp.json()["is_active"] is True
+
+
+@pytest.mark.asyncio
+async def test_changelog_needs_read_permission_of_the_record(client: AsyncClient):
+    # A role that may read invoices but not payroll.
+    async with ApiSessionLocal() as s:
+        perm = (await s.execute(
+            select(Permission).where(Permission.domain == "invoice", Permission.action == "read")
+        )).scalar_one()
+        role = Role(name=f"invoice-reader-{uuid.uuid4().hex[:4]}", description="test", is_system=False)
+        role.permissions = [perm]
+        s.add(role)
+        await s.commit()
+        role_id = role.id
+
+    ha = {**ctx["group"], "X-Company": ctx["a"]}
+    resp = await client.post(
+        "/api/users/invite",
+        json={"email": f"inv-{uuid.uuid4().hex[:6]}@test.com", "name": "Reader", "password": "password123",
+              "role_id": str(role_id)},
+        headers=ha,
+    )
+    assert resp.status_code == 201, resp.text
+    reader = _bearer(resp.json()["id"])
+
+    resp = await client.get(f"/api/changelog/employee/{uuid.uuid4()}", headers=reader)
+    assert resp.status_code == 403
+    resp = await client.get(f"/api/changelog/invoice/{uuid.uuid4()}", headers=reader)
+    assert resp.status_code == 200
+    resp = await client.get("/api/changelog/period/2020-01-01/2030-12-31?entity_type=payroll_run", headers=reader)
+    assert resp.status_code == 403
+    resp = await client.get("/api/changelog/period/2020-01-01/2030-12-31", headers=reader)
+    assert resp.status_code == 200
+    assert {i["entity_type"] for i in resp.json()["items"]} <= {"invoice"}
+
+
+def test_every_table_is_company_scoped_or_declared_shared():
+    tenant = set(tenant_table_names(Base.metadata))
+    unclassified = set(Base.metadata.tables) - tenant - GLOBAL_TABLES
+    assert not unclassified, (
+        f"Tables without company_id that are not in GLOBAL_TABLES: {sorted(unclassified)}. "
+        "Add the CompanyScoped mixin (company data) or list them in app.tenancy.GLOBAL_TABLES."
+    )
+    assert not tenant & GLOBAL_TABLES
+
+
+@pytest.mark.asyncio
+async def test_integration_credentials_belong_to_one_company(monkeypatch):
+    from app.config import settings
+    from app.services.company import integration_company
+
+    async with ApiSessionLocal() as s:
+        monkeypatch.setattr(settings, "INTEGRATIONS_COMPANY", None)
+        assert await integration_company(s) is None  # several companies, none named
+        monkeypatch.setattr(settings, "INTEGRATIONS_COMPANY", ctx["a"])
+        assert (await integration_company(s)).code == ctx["a"]

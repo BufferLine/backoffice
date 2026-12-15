@@ -28,14 +28,15 @@ def verify_password(plain: str, hashed: str) -> bool:
 
 # --- JWT helpers ---
 
-def create_access_token(user_id: uuid.UUID, permissions: list[str]) -> str:
+def create_access_token(user_id: uuid.UUID) -> str:
+    """Identity only: permissions depend on the company a request acts for, so they are
+    loaded per request (app.api.deps) instead of being frozen into the token."""
     expire = datetime.now(timezone.utc) + timedelta(
         minutes=settings.JWT_ACCESS_TOKEN_EXPIRE_MINUTES
     )
     payload = {
         "sub": str(user_id),
         "type": "access",
-        "permissions": permissions,
         "exp": expire,
     }
     return jwt.encode(payload, settings.JWT_SECRET, algorithm=ALGORITHM)
@@ -110,11 +111,7 @@ async def verify_api_token(db: AsyncSession, raw_token: str) -> uuid.UUID | None
 # --- User authentication ---
 
 async def authenticate_user(db: AsyncSession, email: str, password: str) -> User | None:
-    result = await db.execute(
-        select(User)
-        .where(User.email == email)
-        .options(selectinload(User.roles).selectinload(Role.permissions))
-    )
+    result = await db.execute(select(User).where(User.email == email))
     user = result.scalar_one_or_none()
     if user is None:
         return None
@@ -125,17 +122,17 @@ async def authenticate_user(db: AsyncSession, email: str, password: str) -> User
     return user
 
 
-async def get_user_permissions(db: AsyncSession, user_id: uuid.UUID) -> list[str]:
-    """Return list of 'domain:action' strings for the user."""
+async def get_user_permissions(db: AsyncSession, user_id: uuid.UUID, company_id: uuid.UUID) -> list[str]:
+    """Return the 'domain:action' strings the user holds in one company."""
     result = await db.execute(
         select(Permission)
         .join(role_permissions, Permission.id == role_permissions.c.permission_id)
         .join(Role, Role.id == role_permissions.c.role_id)
         .join(user_roles, Role.id == user_roles.c.role_id)
-        .where(user_roles.c.user_id == user_id)
+        .where(user_roles.c.user_id == user_id, user_roles.c.company_id == company_id)
     )
     permissions = result.scalars().all()
-    return [f"{p.domain}:{p.action}" for p in permissions]
+    return sorted({f"{p.domain}:{p.action}" for p in permissions})
 
 
 # --- Seed / bootstrap helpers ---
@@ -269,8 +266,8 @@ async def seed_roles(db: AsyncSession, permissions_map: dict[str, Permission]) -
     await db.flush()
 
 
-async def create_superadmin(db: AsyncSession, email: str, password: str) -> None:
-    """Create superadmin user if it does not exist."""
+async def create_superadmin(db: AsyncSession, email: str, password: str, company_id: uuid.UUID) -> None:
+    """Create a group admin who is superadmin of ``company_id``, if the email is new."""
     result = await db.execute(select(User).where(User.email == email))
     if result.scalar_one_or_none() is not None:
         return
@@ -288,6 +285,7 @@ async def create_superadmin(db: AsyncSession, email: str, password: str) -> None
         name="Super Admin",
         password_hash=hash_password(password),
         is_active=True,
+        is_group_admin=True,
     )
     db.add(user)
     await db.flush()
@@ -296,7 +294,7 @@ async def create_superadmin(db: AsyncSession, email: str, password: str) -> None
         # Use direct insert into junction table to avoid lazy-load issues
         from app.models.user import user_roles
         await db.execute(
-            user_roles.insert().values(user_id=user.id, role_id=superadmin_role.id)
+            user_roles.insert().values(user_id=user.id, role_id=superadmin_role.id, company_id=company_id)
         )
 
     await db.flush()

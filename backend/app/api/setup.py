@@ -11,19 +11,20 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.models.company import CompanySettings
+from app.models.company import Company, CompanySettings
 from app.models.setup import SetupToken
-from app.models.user import Role, User, user_roles
+from app.models.user import Role, User
 from app.schemas.user import LoginResponse
 from app.services.auth import (
     create_access_token,
     create_refresh_token,
-    get_user_permissions,
     hash_password,
     seed_permissions,
     seed_roles,
 )
+from app.services.company import code_from_name, grant_role, list_companies, validate_code
 from app.services.task import seed_compliance_tasks
+from app.tenancy import set_company_context
 
 router = APIRouter()
 
@@ -44,6 +45,26 @@ class SetupInitRequest(BaseModel):
     company_name: str
     jurisdiction: str = "SG"
     uen: Optional[str] = None
+    # Short handle for the first company (CLI --company, X-Company); derived from the name if omitted.
+    company_code: Optional[str] = None
+
+    @field_validator("company_code")
+    @classmethod
+    def check_code(cls, v: Optional[str]) -> Optional[str]:
+        return None if v is None else validate_code(v)
+
+
+async def _setup_company(db: AsyncSession, name: str, code: Optional[str] = None) -> Company:
+    """The first company of a new system, created on first use; the session acts for it."""
+    companies = await list_companies(db)
+    if companies:
+        company = companies[0]
+    else:
+        company = Company(code=code or code_from_name(name), name=name, is_active=True)
+        db.add(company)
+        await db.flush()
+    await set_company_context(db, company.id)
+    return company
 
 
 class SetupInitResponse(BaseModel):
@@ -78,6 +99,8 @@ async def setup_init(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="System already initialized",
         )
+
+    await _setup_company(db, body.company_name, body.company_code)
 
     # Create or update company settings
     company_result = await db.execute(select(CompanySettings).limit(1))
@@ -164,6 +187,8 @@ async def setup_complete(
             detail="Setup token has already been used",
         )
 
+    company = await _setup_company(db, setup_token.company_name)
+
     # Seed permissions and roles
     permissions_map = await seed_permissions(db)
     await seed_roles(db, permissions_map)
@@ -179,22 +204,20 @@ async def setup_complete(
         name=body.name,
         password_hash=hash_password(body.password),
         is_active=True,
+        is_group_admin=True,
     )
     db.add(user)
     await db.flush()
 
     if superadmin_role is not None:
-        await db.execute(
-            user_roles.insert().values(user_id=user.id, role_id=superadmin_role.id)
-        )
+        await grant_role(db, user.id, superadmin_role.id, company.id)
 
     # Mark token as used
     setup_token.used_at = now
     await db.flush()
 
     # Generate tokens for auto-login
-    permissions = await get_user_permissions(db, user.id)
-    access_token = create_access_token(user.id, permissions)
+    access_token = create_access_token(user.id)
     refresh_token = create_refresh_token(user.id)
 
     return LoginResponse(

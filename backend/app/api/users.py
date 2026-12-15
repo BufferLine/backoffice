@@ -1,182 +1,202 @@
+"""Users of the current company.
+
+Users are shared by the group (one login), but each company sees and manages only its
+own members: a user is a member of a company while they hold a role there.
+"""
+
 import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from app.api.deps import AuthenticatedUser, require_permission
 from app.database import get_db
-from app.models.user import Role, User
+from app.models.user import Role, User, user_roles
 from app.schemas.user import (
-    MeResponse,
     RoleAssign,
     RoleResponse,
     UserCreate,
     UserResponse,
     UserUpdate,
 )
-from app.services.auth import get_user_permissions, hash_password
+from app.services.audit import AuditService
+from app.services.auth import hash_password
+from app.services.company import grant_role, member_company_ids, revoke_role, roles_in_company
 
 router = APIRouter()
 
 
-def _user_to_response(user: User) -> UserResponse:
+async def _user_to_response(db: AsyncSession, user: User, company_id: uuid.UUID) -> UserResponse:
+    roles = await roles_in_company(db, user.id, company_id)
     return UserResponse(
         id=user.id,
         email=user.email,
         name=user.name,
         is_active=user.is_active,
         roles=[
-            RoleResponse(
-                id=r.id,
-                name=r.name,
-                description=r.description,
-                is_system=r.is_system,
-            )
-            for r in user.roles
+            RoleResponse(id=r.id, name=r.name, description=r.description, is_system=r.is_system)
+            for r in roles
         ],
         created_at=user.created_at,
         updated_at=user.updated_at,
     )
 
 
+async def _get_member(db: AsyncSession, user_id: uuid.UUID, company_id: uuid.UUID) -> User:
+    """A member of the company; anyone else is 'not found' from this company's view."""
+    result = await db.execute(
+        select(User)
+        .join(user_roles, user_roles.c.user_id == User.id)
+        .where(User.id == user_id, user_roles.c.company_id == company_id)
+        .limit(1)
+    )
+    user = result.scalar_one_or_none()
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    return user
+
+
+async def _get_role(db: AsyncSession, role_id: uuid.UUID) -> Role:
+    role = (await db.execute(select(Role).where(Role.id == role_id))).scalar_one_or_none()
+    if role is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Role not found")
+    return role
+
+
 @router.post("/invite", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
 async def invite_user(
     body: UserCreate,
-    _: Annotated[AuthenticatedUser, Depends(require_permission("admin:manage_users"))],
+    current_user: Annotated[AuthenticatedUser, Depends(require_permission("admin:manage_users"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> UserResponse:
-    result = await db.execute(select(User).where(User.email == body.email))
-    if result.scalar_one_or_none() is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="A user with this email already exists",
+    """Create a user, or add an existing user of the group to this company (needs role_id)."""
+    company_id = current_user.company_id
+    role = await _get_role(db, body.role_id) if body.role_id else None
+
+    user = (await db.execute(select(User).where(User.email == body.email))).scalar_one_or_none()
+    if user is not None:
+        if company_id in await member_company_ids(db, user.id):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A user with this email already exists")
+        if role is None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="A user with this email already exists in another company; pass role_id to add them here",
+            )
+    else:
+        if body.password is None:
+            raise HTTPException(status_code=422, detail="password is required for a new user")
+        user = User(
+            email=body.email,
+            name=body.name,
+            password_hash=hash_password(body.password),
+            is_active=True,
         )
+        db.add(user)
+        await db.flush()
 
-    user = User(
-        email=body.email,
-        name=body.name,
-        password_hash=hash_password(body.password),
-        is_active=True,
+    if role is not None:
+        await grant_role(db, user.id, role.id, company_id)
+    await AuditService(db).log(
+        action="user.invite", entity_type="user", entity_id=user.id, actor_id=current_user.id,
+        input_data={"email": body.email, "role": role.name if role else None},
     )
-    db.add(user)
-    await db.flush()
-    await db.refresh(user, attribute_names=["roles"])
-
-    return _user_to_response(user)
+    return await _user_to_response(db, user, company_id)
 
 
 @router.get("", response_model=list[UserResponse])
 async def list_users(
-    _: Annotated[AuthenticatedUser, Depends(require_permission("admin:manage_users"))],
+    current_user: Annotated[AuthenticatedUser, Depends(require_permission("admin:manage_users"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> list[UserResponse]:
     result = await db.execute(
         select(User)
-        .options(selectinload(User.roles))
+        .where(User.id.in_(select(user_roles.c.user_id).where(user_roles.c.company_id == current_user.company_id)))
         .order_by(User.created_at)
     )
-    users = result.scalars().all()
-    return [_user_to_response(u) for u in users]
+    return [await _user_to_response(db, u, current_user.company_id) for u in result.scalars().all()]
 
 
 @router.get("/{user_id}", response_model=UserResponse)
 async def get_user(
     user_id: uuid.UUID,
-    _: Annotated[AuthenticatedUser, Depends(require_permission("admin:manage_users"))],
+    current_user: Annotated[AuthenticatedUser, Depends(require_permission("admin:manage_users"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> UserResponse:
-    result = await db.execute(
-        select(User)
-        .where(User.id == user_id)
-        .options(selectinload(User.roles))
-    )
-    user = result.scalar_one_or_none()
-    if user is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-    return _user_to_response(user)
+    user = await _get_member(db, user_id, current_user.company_id)
+    return await _user_to_response(db, user, current_user.company_id)
 
 
 @router.patch("/{user_id}", response_model=UserResponse)
 async def update_user(
     user_id: uuid.UUID,
     body: UserUpdate,
-    _: Annotated[AuthenticatedUser, Depends(require_permission("admin:manage_users"))],
+    current_user: Annotated[AuthenticatedUser, Depends(require_permission("admin:manage_users"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> UserResponse:
-    result = await db.execute(
-        select(User)
-        .where(User.id == user_id)
-        .options(selectinload(User.roles))
-    )
-    user = result.scalar_one_or_none()
-    if user is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    user = await _get_member(db, user_id, current_user.company_id)
 
+    if body.is_active is not None and body.is_active != user.is_active:
+        # Deactivating locks the user out of every company; only a group admin may do
+        # that to someone who also works for other companies. To remove them from this
+        # company only, remove their roles here.
+        others = await member_company_ids(db, user.id) - {current_user.company_id}
+        if others and not current_user.is_group_admin:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This user also belongs to other companies; remove their roles here instead, "
+                       "or ask a group administrator to deactivate them",
+            )
+        user.is_active = body.is_active
     if body.name is not None:
         user.name = body.name
-    if body.is_active is not None:
-        user.is_active = body.is_active
 
     await db.flush()
     await db.refresh(user)
-    return _user_to_response(user)
+    await AuditService(db).log(
+        action="user.update", entity_type="user", entity_id=user.id, actor_id=current_user.id,
+        input_data=body.model_dump(exclude_none=True),
+    )
+    return await _user_to_response(db, user, current_user.company_id)
 
 
 @router.post("/{user_id}/roles", response_model=UserResponse)
 async def assign_role(
     user_id: uuid.UUID,
     body: RoleAssign,
-    _: Annotated[AuthenticatedUser, Depends(require_permission("admin:manage_roles"))],
+    current_user: Annotated[AuthenticatedUser, Depends(require_permission("admin:manage_roles"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> UserResponse:
-    result = await db.execute(
-        select(User)
-        .where(User.id == user_id)
-        .options(selectinload(User.roles))
-    )
-    user = result.scalar_one_or_none()
+    """Give a user a role in this company (this also makes them a member)."""
+    user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    role = await _get_role(db, body.role_id)
 
-    role_result = await db.execute(select(Role).where(Role.id == body.role_id))
-    role = role_result.scalar_one_or_none()
-    if role is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Role not found")
-
-    if role not in user.roles:
-        user.roles.append(role)
-        await db.flush()
-
-    return _user_to_response(user)
+    if await grant_role(db, user.id, role.id, current_user.company_id):
+        await AuditService(db).log(
+            action="user.role_assign", entity_type="user", entity_id=user.id, actor_id=current_user.id,
+            input_data={"role": role.name},
+        )
+    return await _user_to_response(db, user, current_user.company_id)
 
 
 @router.delete("/{user_id}/roles/{role_id}", response_model=UserResponse)
 async def remove_role(
     user_id: uuid.UUID,
     role_id: uuid.UUID,
-    _: Annotated[AuthenticatedUser, Depends(require_permission("admin:manage_roles"))],
+    current_user: Annotated[AuthenticatedUser, Depends(require_permission("admin:manage_roles"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> UserResponse:
-    result = await db.execute(
-        select(User)
-        .where(User.id == user_id)
-        .options(selectinload(User.roles))
-    )
-    user = result.scalar_one_or_none()
-    if user is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-
-    role_to_remove = next((r for r in user.roles if r.id == role_id), None)
-    if role_to_remove is None:
+    user = await _get_member(db, user_id, current_user.company_id)
+    if not await revoke_role(db, user.id, role_id, current_user.company_id):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Role not assigned to this user",
         )
-
-    user.roles.remove(role_to_remove)
-    await db.flush()
-
-    return _user_to_response(user)
+    await AuditService(db).log(
+        action="user.role_remove", entity_type="user", entity_id=user.id, actor_id=current_user.id,
+        input_data={"role_id": str(role_id)},
+    )
+    return await _user_to_response(db, user, current_user.company_id)

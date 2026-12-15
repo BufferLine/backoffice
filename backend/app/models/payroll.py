@@ -7,9 +7,10 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 
 from app.database import Base
+from app.models.mixins import CompanyScoped
 
 
-class Employee(Base):
+class Employee(CompanyScoped, Base):
     __tablename__ = "employees"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -35,10 +36,10 @@ class Employee(Base):
     payroll_runs: Mapped[list["PayrollRun"]] = relationship("PayrollRun", back_populates="employee")
 
 
-class PayrollRun(Base):
+class PayrollRun(CompanyScoped, Base):
     __tablename__ = "payroll_runs"
     __table_args__ = (
-        UniqueConstraint("idempotency_key", name="uq_payroll_runs_idempotency_key"),
+        UniqueConstraint("company_id", "idempotency_key", name="uq_payroll_runs_idempotency_key"),
         UniqueConstraint("employee_id", "month", name="uq_payroll_runs_employee_month"),
     )
 
@@ -86,7 +87,7 @@ class PayrollRun(Base):
     )
 
 
-class PayrollDeduction(Base):
+class PayrollDeduction(CompanyScoped, Base):
     __tablename__ = "payroll_deductions"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

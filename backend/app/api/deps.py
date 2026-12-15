@@ -1,112 +1,147 @@
 import uuid
 from typing import Annotated
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, Header, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
+from app.models.company import Company
 from app.models.user import Role, User
-from app.services.auth import get_user_permissions, verify_api_token, verify_token
+from app.services.auth import verify_api_token, verify_token
+from app.services.company import (
+    CompanyAccessError,
+    CompanySelectionRequired,
+    resolve_membership,
+)
+from app.tenancy import set_company_context
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
+CompanyHeader = Annotated[
+    str | None,
+    Header(
+        alias="X-Company",
+        description="Company code (or id) to act for. Optional when you belong to one company.",
+    ),
+]
+
 
 class AuthenticatedUser:
-    """Wrapper that carries the ORM User plus pre-loaded permissions list."""
+    """The ORM User, plus the company this request acts for and the user's roles there.
 
-    def __init__(self, user: User, permissions: list[str]) -> None:
+    ``company`` is None for identity-only endpoints (login tokens, the company list),
+    and then ``permissions`` is empty: every permission is held in one company.
+    """
+
+    def __init__(
+        self,
+        user: User,
+        permissions: list[str],
+        roles: list[Role] | None = None,
+        company: Company | None = None,
+    ) -> None:
         self.user = user
         self.permissions = permissions
+        self.roles = roles or []
+        self.company = company
+        self.company_id = company.id if company else None
         # Proxy common attributes so callers can treat this as a User-like object.
         self.id = user.id
         self.email = user.email
         self.name = user.name
         self.is_active = user.is_active
-        self.roles = user.roles
+        self.is_group_admin = user.is_group_admin
         self.created_at = user.created_at
         self.updated_at = user.updated_at
 
 
-async def _load_user(db: AsyncSession, user_id: uuid.UUID) -> User | None:
-    result = await db.execute(
-        select(User)
-        .where(User.id == user_id)
-        .options(selectinload(User.roles).selectinload(Role.permissions))
+def _unauthorized(detail: str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail=detail,
+        headers={"WWW-Authenticate": "Bearer"},
     )
-    return result.scalar_one_or_none()
 
 
-async def get_current_user(
+async def get_identity(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> AuthenticatedUser:
+    """Who is calling. Acts for no company; use get_current_user for company data."""
     if credentials is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Not authenticated",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        raise _unauthorized("Not authenticated")
 
     token = credentials.credentials
-    user_id: uuid.UUID | None = None
-
     # Distinguish JWT (three dot-separated segments) from opaque API tokens.
     if token.count(".") == 2:
         try:
             payload = verify_token(token)
             if payload.get("type") != "access":
-                raise HTTPException(
-                    status_code=status.HTTP_401_UNAUTHORIZED,
-                    detail="Invalid token type",
-                    headers={"WWW-Authenticate": "Bearer"},
-                )
+                raise _unauthorized("Invalid token type")
             user_id = uuid.UUID(payload["sub"])
         except (JWTError, KeyError, ValueError):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Could not validate credentials",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-
-        user = await _load_user(db, user_id)
-        if user is None or not user.is_active:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="User not found or inactive",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-
-        # Permissions are embedded in the JWT for access tokens.
-        permissions: list[str] = payload.get("permissions", [])
+            raise _unauthorized("Could not validate credentials")
     else:
-        # Opaque API token path.
         user_id = await verify_api_token(db, token)
         if user_id is None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid or revoked API token",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
+            raise _unauthorized("Invalid or revoked API token")
 
-        user = await _load_user(db, user_id)
-        if user is None or not user.is_active:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="User not found or inactive",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
+    user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    if user is None or not user.is_active:
+        raise _unauthorized("User not found or inactive")
+    return AuthenticatedUser(user=user, permissions=[])
 
-        permissions = await get_user_permissions(db, user_id)
 
-    return AuthenticatedUser(user=user, permissions=permissions)
+async def _with_company(
+    db: AsyncSession, identity: AuthenticatedUser, requested: str | None
+) -> AuthenticatedUser:
+    try:
+        membership = await resolve_membership(db, identity.id, requested)
+    except CompanyAccessError as e:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
+    except CompanySelectionRequired as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+    await set_company_context(db, membership.company.id)
+    permissions = sorted({f"{p.domain}:{p.action}" for r in membership.roles for p in r.permissions})
+    return AuthenticatedUser(
+        user=identity.user,
+        permissions=permissions,
+        roles=membership.roles,
+        company=membership.company,
+    )
+
+
+async def get_current_user(
+    identity: Annotated[AuthenticatedUser, Depends(get_identity)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    x_company: CompanyHeader = None,
+) -> AuthenticatedUser:
+    """The caller acting for one company: the one named in X-Company, or their only one.
+
+    From here on the request's database session sees that company's rows only.
+    """
+    return await _with_company(db, identity, x_company)
+
+
+async def get_optional_company_user(
+    identity: Annotated[AuthenticatedUser, Depends(get_identity)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    x_company: CompanyHeader = None,
+) -> AuthenticatedUser:
+    """Like get_current_user, but acts for no company when none can be chosen."""
+    try:
+        return await _with_company(db, identity, x_company)
+    except HTTPException:
+        return identity
 
 
 def require_permission(*perms: str):
-    """Dependency factory: checks that the current user has ALL listed permissions.
+    """Dependency factory: checks that the current user has ALL listed permissions
+    in the company the request acts for.
 
     Use with Annotated:  Annotated[AuthenticatedUser, Depends(require_permission("x:y"))]
     Or as default:       user = Depends(require_permission("x:y"))
@@ -123,5 +158,16 @@ def require_permission(*perms: str):
                 detail="Insufficient permissions",
             )
         return current_user
+
+    return checker
+
+
+def require_group_admin():
+    async def checker(
+        identity: Annotated[AuthenticatedUser, Depends(get_identity)],
+    ) -> AuthenticatedUser:
+        if not identity.is_group_admin:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Group administrators only")
+        return identity
 
     return checker

@@ -7,12 +7,13 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 
 from app.database import Base
+from app.models.mixins import CompanyScoped
 
 
-class BankTransaction(Base):
+class BankTransaction(CompanyScoped, Base):
     __tablename__ = "bank_transactions"
     __table_args__ = (
-        UniqueConstraint("source", "source_tx_id", name="uq_bank_transactions_source_tx"),
+        UniqueConstraint("company_id", "source", "source_tx_id", name="uq_bank_transactions_source_tx"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

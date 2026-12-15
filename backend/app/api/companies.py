@@ -1,0 +1,134 @@
+"""The companies (legal entities) of the group.
+
+Listing shows the companies you belong to. Group administrators also see the others and
+create companies at runtime; a new company is ready to use at once (settings, compliance
+tasks, and its creator as superadmin).
+"""
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.deps import AuthenticatedUser, get_current_user, get_identity, require_group_admin
+from app.database import get_db
+from app.models.company import Company
+from app.models.user import Role, User
+from app.schemas.company_group import CompanyCreate, CompanyResponse, CompanyUpdate, MemberAdd
+from app.services.audit import AuditService
+from app.services.company import (
+    CompanyConflict,
+    create_company,
+    get_company,
+    grant_role,
+    list_companies,
+    list_memberships,
+)
+from app.tenancy import set_company_context
+
+router = APIRouter()
+
+
+def _response(company: Company, roles: list[str]) -> CompanyResponse:
+    return CompanyResponse(
+        id=company.id, code=company.code, name=company.name, is_active=company.is_active,
+        created_at=company.created_at, roles=roles,
+    )
+
+
+@router.get("", response_model=list[CompanyResponse])
+async def list_my_companies(
+    identity: Annotated[AuthenticatedUser, Depends(get_identity)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> list[CompanyResponse]:
+    roles = {m.company.id: [r.name for r in m.roles] for m in await list_memberships(db, identity.id, active_only=False)}
+    companies = await list_companies(db)
+    return [
+        _response(c, roles.get(c.id, []))
+        for c in companies
+        if c.id in roles or identity.is_group_admin
+    ]
+
+
+@router.get("/current", response_model=CompanyResponse)
+async def current_company(
+    current_user: Annotated[AuthenticatedUser, Depends(get_current_user)],
+) -> CompanyResponse:
+    """The company a request acts for: the X-Company header, or your only company."""
+    return _response(current_user.company, [r.name for r in current_user.roles])
+
+
+@router.post("", response_model=CompanyResponse, status_code=status.HTTP_201_CREATED)
+async def create(
+    body: CompanyCreate,
+    admin: Annotated[AuthenticatedUser, Depends(require_group_admin())],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> CompanyResponse:
+    try:
+        company = await create_company(
+            db, body.code, body.name, admin.user,
+            legal_name=body.legal_name, uen=body.uen, jurisdiction=body.jurisdiction,
+            default_currency=body.default_currency,
+        )
+    except CompanyConflict as e:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+    await db.refresh(company)
+    return _response(company, ["superadmin"])
+
+
+async def _company_or_404(db: AsyncSession, code: str) -> Company:
+    company = await get_company(db, code)
+    if company is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Company '{code}' not found")
+    return company
+
+
+@router.patch("/{code}", response_model=CompanyResponse)
+async def update(
+    code: str,
+    body: CompanyUpdate,
+    admin: Annotated[AuthenticatedUser, Depends(require_group_admin())],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> CompanyResponse:
+    """Rename, or deactivate (no one can act for an inactive company) / reactivate."""
+    company = await _company_or_404(db, code)
+    if body.name is not None:
+        company.name = body.name
+    if body.is_active is not None:
+        company.is_active = body.is_active
+    await db.flush()
+    await db.refresh(company)
+    await set_company_context(db, company.id)
+    await AuditService(db).log(
+        action="company.update", entity_type="company", entity_id=company.id, actor_id=admin.id,
+        input_data=body.model_dump(exclude_none=True),
+    )
+    roles = {m.company.id: [r.name for r in m.roles] for m in await list_memberships(db, admin.id, active_only=False)}
+    return _response(company, roles.get(company.id, []))
+
+
+@router.post("/{code}/members", response_model=CompanyResponse)
+async def add_member(
+    code: str,
+    body: MemberAdd,
+    admin: Annotated[AuthenticatedUser, Depends(require_group_admin())],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> CompanyResponse:
+    """Give an existing user (yourself included) a role in any company of the group."""
+    company = await _company_or_404(db, code)
+    user = (await db.execute(select(User).where(User.email == body.email))).scalar_one_or_none()
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    role = (await db.execute(select(Role).where(Role.name == body.role))).scalar_one_or_none()
+    if role is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Role '{body.role}' not found")
+
+    if await grant_role(db, user.id, role.id, company.id):
+        await set_company_context(db, company.id)
+        await AuditService(db).log(
+            action="company.member_add", entity_type="user", entity_id=user.id, actor_id=admin.id,
+            input_data={"company": company.code, "email": body.email, "role": role.name},
+        )
+    roles = {m.company.id: [r.name for r in m.roles] for m in await list_memberships(db, admin.id, active_only=False)}
+    return _response(company, roles.get(company.id, []))
