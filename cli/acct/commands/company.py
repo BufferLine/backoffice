@@ -128,7 +128,7 @@ def add_member(
 ) -> None:
     """Give a user a role in a company (group administrators); --name creates a new user.
 
-    Company admins add brand-new people to their own company through POST /api/users/invite.
+    Company admins add brand-new people to their own company with: acct user invite
     """
     body = {"email": email, "role": role}
     if name:

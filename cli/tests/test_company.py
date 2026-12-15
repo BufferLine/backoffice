@@ -194,3 +194,20 @@ def test_code_change_moves_the_profile_default(runner):
     assert result.exit_code == 0, result.output
     assert patch_.call_args.args[1] == {"code": "alpha"}
     assert config.current_company() == "alpha"
+
+
+def test_login_keeps_the_profile_default_when_a_stale_code_comes_from_elsewhere(monkeypatch, capsys):
+    from acct.commands import auth
+
+    config.save_default_company("co1")
+    monkeypatch.setenv("ACCT_COMPANY", "co3")
+    with patch("acct.commands.auth.api_get", return_value={"companies": [{"code": "co1", "name": "Alpha"}]}):
+        auth._company_hint()
+    assert _saved()["company"] == "co1"
+    assert "from ACCT_COMPANY" in capsys.readouterr().err
+
+    monkeypatch.delenv("ACCT_COMPANY")
+    config.save_default_company("gone")
+    with patch("acct.commands.auth.api_get", return_value={"companies": [{"code": "co1", "name": "Alpha"}]}):
+        auth._company_hint()
+    assert "company" not in _saved()

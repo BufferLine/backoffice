@@ -25,7 +25,7 @@ API: header `X-Company: <code or id>`.
 
 `GET /api/auth/me` returns `companies` (every membership, with roles), `company` (the one
 this request acts for) and the permissions held there. Identity endpoints (login, tokens,
-`/api/companies`) need no company.
+the `/api/companies` list) need no company; `/api/companies/current` does.
 
 CLI, in order of precedence: `acct --company CODE ...`, `ACCT_COMPANY`, the profile's
 default from `acct company use CODE`, else the server's choice (your only company). When a

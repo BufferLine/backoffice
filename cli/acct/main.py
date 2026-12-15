@@ -94,7 +94,7 @@ One system can hold several companies of a group; every record belongs to one of
 - If you belong to SEVERAL, each command must say which one: pass --company CODE
   right after acct, before the command (acct --company co3 invoice list), or set a
   default with acct company use CODE.
-- An API token reaches only the companies in its filter (acct auth list-tokens). With
+- An API token reaches only the companies in its filter (acct company list shows them). With
   one, nothing to choose; with several, choose as above. Tokens cannot manage the group,
   users of other companies or tokens: that needs acct login with a password.
   Changes print "[company: CODE]" on stderr: check it before you go on.
@@ -196,6 +196,9 @@ tell them with acct feedback send:
 
   acct feedback send "What happened, what you expected" \\
     --category bug|idea|question --command "acct ..." --error-file err.txt --dry-run
+
+(With several companies, add --company CODE as for any command: it records which company's
+audit log keeps the copy of what was sent. The feedback itself carries no company data.)
 
 Rules:
 - Feedback leaves this company and goes to BufferLine, a third party. Write it

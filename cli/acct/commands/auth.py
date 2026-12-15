@@ -17,9 +17,13 @@ def _company_hint() -> None:
         return
     companies = me.get("companies") or []
     codes = [c["code"] for c in companies]
-    chosen = config.current_company()
+    chosen, source = config.company_choice()
     if chosen and chosen not in codes:
-        config.save_default_company(None)
+        if source and source.startswith("profile"):
+            config.save_default_company(None)  # a stale default of this profile: forget it
+        else:
+            typer.echo(f"Note: company '{chosen}' (from {source}) is not one of yours here; "
+                       "commands will fail until you change it.", err=True)
         chosen = None
     if len(codes) == 1:
         typer.echo(f"Company: {codes[0]} ({companies[0]['name']})")
