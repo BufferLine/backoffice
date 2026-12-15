@@ -1,4 +1,4 @@
-"""The relay's request signature must match what feedback-inbox verifies."""
+"""The relay's request signature must match what BufferLine/feedback-inbox verifies."""
 import json
 import uuid
 
@@ -7,7 +7,7 @@ import pytest
 from app.config import Settings
 from app.services.feedback import build_payload, sign
 
-# Same vector as feedback-inbox/test/inbox.test.js.
+# Same vector as BufferLine/feedback-inbox README.md and test/inbox.test.js.
 RAW = (
     '{"id":"0b6e3c1e-4f0a-4d3e-9a51-2f7d8c9e1a10","service":"backoffice","category":"idea",'
     '"text":"Add acct report cashflow","meta":{"backend_version":"0.1.0"}}'

@@ -1,7 +1,7 @@
 """Feedback relay: POST /api/feedback signs and forwards to the maintainers' inbox.
 
 The inbox is replaced by an httpx.MockTransport that verifies the signature the
-same way feedback-inbox does.
+same way BufferLine/feedback-inbox does.
 """
 import hashlib
 import hmac

@@ -76,17 +76,6 @@ else
   err "Unit tests failed"
 fi
 
-# Feedback inbox Worker (node:sqlite, no npm install).
-if command -v node >/dev/null 2>&1; then
-  if (cd feedback-inbox && npm test --silent 2>&1); then
-    ok "Feedback inbox tests passed"
-  else
-    err "Feedback inbox tests failed"
-  fi
-else
-  err "node not found: feedback-inbox tests need Node >= 22.13"
-fi
-
 # ── Phase 2: Integration Tests (pytest + Postgres, no server needed) ──
 # backend/tests/test_*.py run the app in-process against a dedicated test DB;
 # conftest.py drops and recreates its schema. Set TEST_DATABASE_URL to use

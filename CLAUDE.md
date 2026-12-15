@@ -42,7 +42,6 @@ backend/app/              # Python FastAPI + SQLAlchemy
 cli/acct/                 # Python Typer CLI (`acct` command)
 frontend/                 # Next.js 16.2.0
 scripts/                  # Dev/test/deploy scripts
-feedback-inbox/           # Cloudflare Worker: feedback inbox for all BufferLine services
 ```
 
 ## Key Design Decisions

@@ -4,15 +4,16 @@ Operators (usually an AI assistant driving `acct`) can tell the backoffice maint
 when a command is confusing, an error does not say what to do, a workflow is missing,
 or something looks like a bug.
 
-The receiving side is the **BufferLine feedback inbox** (`feedback-inbox/`), shared by all
-BufferLine services; the backoffice posts as service `backoffice`. Its contract (body,
-signature, responses, sender scoping, rate limits, deployment) is in
-[feedback-inbox/README.md](../feedback-inbox/README.md). This page covers the backoffice side.
+The receiving side is the **BufferLine feedback inbox**, shared by all BufferLine services
+and kept in its own private repository,
+[BufferLine/feedback-inbox](https://github.com/BufferLine/feedback-inbox). The backoffice
+posts as service `backoffice`. The inbox's contract (body, signature, responses, sender
+scoping, rate limits, deployment) is in its README; this page covers the backoffice side.
 
 ```
 acct feedback send ──> this deployment's backend ──(HMAC-signed POST)──> feedback inbox
    (operator login)      POST /api/feedback           FEEDBACK_UPSTREAM_URL   (Cloudflare Worker + D1,
-                         audit log: what left                                   feedback-inbox/)
+                         audit log: what left                                   BufferLine/feedback-inbox)
 ```
 
 ## Why it goes through the backend
@@ -103,10 +104,10 @@ Operator machines never talk to the inbox.
 The `feedback:send` permission is in every default role (superadmin, admin, accountant,
 viewer) and is added to existing roles on the next startup.
 
-## The inbox (`feedback-inbox/`)
+## The inbox
 
-A Cloudflare Worker with a D1 database; no server to run. See
-[feedback-inbox/README.md](../feedback-inbox/README.md) for deployment, adding/revoking
+A Cloudflare Worker with a D1 database; no server to run, in [BufferLine/feedback-inbox](https://github.com/BufferLine/feedback-inbox). See
+its README for deployment, adding/revoking
 senders, how other services send, and the read API the maintainers' agent uses:
 
 ```bash
