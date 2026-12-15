@@ -7,7 +7,9 @@
 lists the current company's members only; `/api/changelog` needs the read permission of the
 record type; creating, listing and revoking API tokens needs a password login (not an API
 token); `POST /api/users/invite` needs `role_id` unless the caller is a group administrator,
-and adds only new users (existing accounts are added by a group administrator). Day-to-day
+and creates only new users; an existing account is added to a company by a group
+administrator (`POST /api/companies/{code}/members` with `existing` or `reset_password`);
+emails are matched ignoring case. Day-to-day
 work in a system with one company is unchanged: nobody has to choose a company.
 
 Stop the server and back up the database, then run `alembic upgrade head` and start the

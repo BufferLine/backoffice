@@ -41,8 +41,8 @@ acct company create --code co9 --name "Foundation Nine Ltd" --uen 2026123A   # g
 acct company update co9 --inactive     # no one can act for it; --active to reopen
 acct company update bufferline-pte-ltd --code co1   # change the code (memberships and tokens keep working;
                                                     # profiles, ACCT_COMPANY and scripts naming the old code need the new one)
-acct company add-member co9 --email cfo@example.com --role accountant         # group admin
 acct company add-member co9 --email new@example.com --role accountant --name "New Hire"  # creates the user
+acct company add-member co9 --email cfo@example.com --role accountant --existing # their own account, from another company
 ```
 
 Creating a company makes you its superadmin, so you then belong to several companies:
@@ -65,6 +65,14 @@ acct user revoke --email a@x.com                 # leaves this company (all role
   company, or in none) is added by a group administrator (`acct company add-member`);
   others get 409 for their email and 404 for their id. A 409 does tell a company admin that
   the email has an account somewhere in the group; it says nothing about where or what.
+- Accounts are shared, and whoever creates one sets its password. So adding an existing
+  account to another company is an explicit choice: `add-member` answers 409 with the
+  companies the account belongs to, and the group admin either adds it as it is
+  (`--existing`: it is this person's own account) or sets a new password first
+  (`--reset-password --password ...`, which also reactivates it). Otherwise an admin of one
+  company could register a colleague's email first and sign in as them once they are added
+  elsewhere. For the same reason an account a company admin leaves in no company is
+  deactivated, and emails are compared ignoring case.
 - A user's account (name, active) is shared by every company they work for: changing it
   for someone who also works elsewhere, or for a group administrator, needs a group
   administrator, and the change is audited in each of their companies. To take someone out
@@ -175,7 +183,7 @@ data) are still fetched with the server's Airwallex credentials for any company.
 ### An existing single-company system
 
 Stop the server, back up the database, then upgrade (`scripts/update.sh` stops the service
-before migrating): a running server holds locks the migration needs (it gives up after 30s
+before migrating; with Docker, `docker compose stop backend` first): a running server holds locks the migration needs (it gives up after 30s
 rather than queue every request), and old code cannot write to the migrated schema.
 
 `alembic upgrade head` (or `scripts/update.sh`) turns it into a group with one company:
@@ -209,7 +217,7 @@ server without `--replace`).
 3. For each further entity: `acct company create --code coN --name "..." --uen ...`.
 4. Add the finance staff, only to the entities each person may see:
    `acct company add-member coN --email ... --role accountant --name "..."` (creates the
-   user the first time; later companies: without `--name`).
+   user the first time; later companies: `--existing` instead of `--name`).
 5. Re-enter each entity's settings, accounts and opening balances with
    `acct --company coN ...`; import bank statements per company.
 6. Agents: issue each a token for its entities, e.g.

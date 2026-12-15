@@ -23,6 +23,7 @@ cd ..
 PLIST_PATH="$HOME/Library/LaunchAgents/com.backoffice.server.plist"
 if [ -f "$PLIST_PATH" ]; then
     launchctl unload "$PLIST_PATH" 2>/dev/null || true
+    trap 'echo ""; echo "!!! Update failed: the service is STOPPED. A failed migration is rolled back (the database is unchanged)."; echo "!!! Fix the error above, then rerun scripts/update.sh."' ERR
 fi
 
 # Run migrations
