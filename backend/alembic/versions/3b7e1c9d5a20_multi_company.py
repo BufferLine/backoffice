@@ -70,6 +70,15 @@ def _has_rows(conn, table: str) -> bool:
     return conn.execute(text(f'SELECT EXISTS (SELECT 1 FROM "{table}")')).scalar()
 
 
+# (child, column, parent, constraint name as in the models)
+MISSING_FKS = [
+    ("recurring_commitments", "account_id", "accounts", "fk_recurring_commitments_account_id"),
+    ("recurring_commitments", "last_transaction_id", "transactions", "fk_recurring_commitments_last_transaction_id"),
+    ("invoices", "recurring_rule_id", "recurring_invoice_rules", "fk_invoices_recurring_rule_id"),
+    ("recurring_invoice_rules", "last_issued_invoice_id", "invoices", "fk_recurring_rules_last_invoice_id"),
+]
+
+
 def upgrade() -> None:
     conn = op.get_bind()
 
@@ -148,6 +157,18 @@ def upgrade() -> None:
         )
     """))
 
+    # Foreign keys the models declare but earlier migrations never created. Without them
+    # there is nothing to pair a composite (company_id, ...) key with, so these columns
+    # could point at another company's rows. Dangling ids (no such row) become NULL.
+    for child, col, parent, name in MISSING_FKS:
+        if conn.execute(text("SELECT 1 FROM pg_constraint WHERE conname = :n"), {"n": name}).first():
+            continue
+        conn.execute(text(
+            f"UPDATE {child} SET {col} = NULL WHERE {col} IS NOT NULL "
+            f"AND NOT EXISTS (SELECT 1 FROM {parent} p WHERE p.id = {child}.{col})"
+        ))
+        op.create_foreign_key(name, child, parent, [col], ["id"], ondelete="SET NULL")
+
     from app.tenancy import apply_tenant_security
 
     apply_tenant_security(conn, TENANT_TABLES, GLOBAL_TABLES)
@@ -172,6 +193,8 @@ def downgrade() -> None:
         WHERE n.nspname = 'public' AND c.contype = 'u' AND c.conname LIKE 'uq\\_%company\\_id\\_id%'
     """)).all():
         op.drop_constraint(row.conname, row.relname, type_="unique")
+    for child, _, _, name in MISSING_FKS:
+        op.execute(f'ALTER TABLE "{child}" DROP CONSTRAINT IF EXISTS "{name}"')
     # RLS itself stays enabled, as d6e7f8a9b0c1 left it. The backoffice_tenant role
     # is kept: it is cluster-wide and other databases may still use it.
     for table in TENANT_TABLES:

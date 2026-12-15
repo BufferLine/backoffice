@@ -198,7 +198,7 @@ def _add_composite_keys(conn: Connection, tenant_tables: list[str]) -> None:
     tenant = set(tenant_tables)
     # Every company-scoped table whose `id` another table points at gets UNIQUE (company_id, id).
     fks = conn.execute(text("""
-        SELECT cl.relname AS child, a.attname AS col, pcl.relname AS parent
+        SELECT cl.relname AS child, a.attname AS col, pcl.relname AS parent, c.confdeltype::text AS on_delete
         FROM pg_constraint c
         JOIN pg_class cl ON cl.oid = c.conrelid
         JOIN pg_namespace n ON n.oid = cl.relnamespace
@@ -210,20 +210,32 @@ def _add_composite_keys(conn: Connection, tenant_tables: list[str]) -> None:
         ORDER BY 1, 2
     """)).all()
 
-    pairs = [(r.child, r.col, r.parent) for r in fks if r.child in tenant and r.parent in tenant and r.col != "company_id"]
-    for parent in sorted({p for _, _, p in pairs}):
+    pairs = [(r.child, r.col, r.parent, r.on_delete) for r in fks
+             if r.child in tenant and r.parent in tenant and r.col != "company_id"]
+    for parent in sorted({p for _, _, p, _ in pairs}):
         name = _name("uq", parent, "company_id_id")
         if not _constraint_exists(conn, name):
             conn.exec_driver_sql(
                 f"ALTER TABLE {_quote(parent)} ADD CONSTRAINT {_quote(name)} UNIQUE (company_id, id)"
             )
-    for child, col, parent in pairs:
-        # Next to the existing single-column FK (which keeps its ON DELETE action), so a
-        # deleted parent still cascades or nulls as before; this one only adds the check
-        # that both rows belong to the same company.
+    for child, col, parent, on_delete in pairs:
+        # Next to the existing single-column FK, adding the check that both rows belong to the
+        # same company. It repeats that FK's ON DELETE action: Postgres fires a parent's FK
+        # triggers in OID order, and a plain (NO ACTION) composite check that ran before the
+        # single FK's cascade or SET NULL would refuse the delete. With the same action, either
+        # order leaves the same result. SET NULL (col) keeps company_id (Postgres 15+).
+        action = {"c": " ON DELETE CASCADE", "n": f" ON DELETE SET NULL ({_quote(col)})"}.get(on_delete, "")
         name = _name("fk", child, col, "company")
-        if not _constraint_exists(conn, name):
-            conn.exec_driver_sql(
-                f"ALTER TABLE {_quote(child)} ADD CONSTRAINT {_quote(name)} "
-                f"FOREIGN KEY (company_id, {_quote(col)}) REFERENCES {_quote(parent)} (company_id, id)"
-            )
+        current = conn.execute(
+            text("SELECT confdeltype::text FROM pg_constraint WHERE conname = :name AND connamespace = 'public'::regnamespace"),
+            {"name": name},
+        ).scalar()
+        wanted = on_delete if on_delete in ("c", "n") else "a"
+        if current == wanted:
+            continue
+        if current is not None:  # built by an earlier version without the action
+            conn.exec_driver_sql(f"ALTER TABLE {_quote(child)} DROP CONSTRAINT {_quote(name)}")
+        conn.exec_driver_sql(
+            f"ALTER TABLE {_quote(child)} ADD CONSTRAINT {_quote(name)} "
+            f"FOREIGN KEY (company_id, {_quote(col)}) REFERENCES {_quote(parent)} (company_id, id){action}"
+        )

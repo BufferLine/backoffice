@@ -97,3 +97,41 @@ async def test_business_keys_are_unique_per_company(migrated):
         if "company_id" not in r["def"] and "uuid" not in r["types"]
     ]
     assert not global_keys, f"unique keys shared by all companies: {global_keys}"
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_every_reference_between_company_tables_stays_in_the_company(migrated):
+    """Each model FK between two company tables has its (company_id, col) twin, with the same ON DELETE."""
+    from app.database import Base
+    import app.models  # noqa: F401  (registers every table)
+
+    company_tables = await _company_tables(migrated)
+    expected = {
+        (table.name, fk.parent.name, fk.column.table.name)
+        for table in Base.metadata.sorted_tables if table.name in company_tables
+        for fk in table.foreign_keys
+        if fk.column.table.name in company_tables and fk.column.name == "id" and fk.parent.name != "company_id"
+    }
+    rows = await migrated.fetch("""
+        SELECT cl.relname AS child, a.attname AS col, p.relname AS parent, c.confdeltype::text AS on_delete,
+               (SELECT s.confdeltype::text FROM pg_constraint s
+                WHERE s.conrelid = c.conrelid AND s.confrelid = c.confrelid AND s.contype = 'f'
+                  AND s.conkey = ARRAY[c.conkey[2]]) AS single_on_delete
+        FROM pg_constraint c
+        JOIN pg_class cl ON cl.oid = c.conrelid
+        JOIN pg_class p ON p.oid = c.confrelid
+        JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = c.conkey[2]
+        JOIN pg_attribute a1 ON a1.attrelid = c.conrelid AND a1.attnum = c.conkey[1]
+        WHERE c.contype = 'f' AND cardinality(c.conkey) = 2 AND a1.attname = 'company_id'
+    """)
+    found = {(r["child"], r["col"], r["parent"]) for r in rows}
+    assert expected - found == set(), f"references that could cross companies: {sorted(expected - found)}"
+    # Postgres fires a parent's FK triggers in OID order: a NO ACTION composite check that runs
+    # before the single FK's ON DELETE CASCADE / SET NULL refuses the delete. Same action: no race.
+    mismatched = sorted(
+        (r["child"], r["col"], r["single_on_delete"], r["on_delete"]) for r in rows
+        if r["single_on_delete"] in ("c", "n") and r["on_delete"] != r["single_on_delete"]
+    )
+    assert mismatched == [], f"composite keys whose ON DELETE differs from their single FK: {mismatched}"
+    assert any(r["single_on_delete"] == "c" for r in rows) and any(r["single_on_delete"] == "n" for r in rows)
+
