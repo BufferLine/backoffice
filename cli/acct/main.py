@@ -36,6 +36,7 @@ def _select_profile(
     try:
         config.set_profile(profile)
         config.set_company(company_code)
+        config.company_choice()  # an invalid ACCT_COMPANY or saved default: a clean error now
     except config.ProfileError as e:
         print_error(str(e))
         raise typer.Exit(2)

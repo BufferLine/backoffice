@@ -108,8 +108,8 @@ def update(
         raise typer.Exit(2)
     data = api_patch(f"/api/companies/{code}", body)
     print_success(f"Company {data['code']}: {data['name']} ({'active' if data['is_active'] else 'inactive'})")
-    if new_code and data["code"] != code:
-        if config.company_choice() == (code, f"profile '{config.current_profile()}' default (acct company use)"):
+    if new_code and data["code"] != code.strip().lower():
+        if config.saved_default_company() == code.strip().lower():
             config.save_default_company(data["code"])
             typer.echo(f"This profile's default company is now {data['code']}.")
         typer.echo(f"Anything else naming '{code}' (ACCT_COMPANY, scripts, other profiles, "

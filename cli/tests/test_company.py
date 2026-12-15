@@ -218,3 +218,20 @@ def test_acct_company_env_is_named_as_its_source(runner, monkeypatch):
     with patch("acct.commands.company.api_get", return_value={"companies": []}):
         runner.invoke(app, ["company", "current"])
     assert config.company_choice() == ("co3", "ACCT_COMPANY")
+
+
+def test_invalid_acct_company_is_a_clean_error(runner, monkeypatch):
+    monkeypatch.setenv("ACCT_COMPANY", "Bad Co")
+    result = runner.invoke(app, ["company", "current"])
+    assert result.exit_code == 2
+    assert "Invalid company code" in result.output and "Traceback" not in result.output
+
+
+def test_code_change_moves_the_saved_default_even_when_overridden(runner, monkeypatch):
+    config.save_default_company("co1")
+    monkeypatch.setenv("ACCT_COMPANY", "co2")
+    with patch("acct.commands.company.api_patch",
+               return_value={"code": "alpha", "name": "Alpha", "is_active": True}):
+        result = runner.invoke(app, ["company", "update", "CO1", "--code", "alpha"])
+    assert result.exit_code == 0, result.output
+    assert config.saved_default_company() == "alpha"

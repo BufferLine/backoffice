@@ -65,6 +65,11 @@ def company_choice() -> tuple[Optional[str], Optional[str]]:
     return None, None
 
 
+def saved_default_company() -> Optional[str]:
+    """This profile's 'acct company use' choice, whatever --company or ACCT_COMPANY say."""
+    return _load_credentials().get("company")
+
+
 def save_default_company(code: Optional[str]) -> None:
     """Remember (or with None, forget) the company this profile acts for."""
     creds = _load_credentials()
