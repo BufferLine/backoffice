@@ -175,9 +175,9 @@ async def create_transaction_from_payment(
     created_by: Optional[uuid.UUID] = None,
 ) -> Transaction:
     from app.schemas.transaction import TransactionCreate
-    from datetime import date
+    from app.business_date import today_local
 
-    tx_date = payment.payment_date if payment.payment_date else date.today()
+    tx_date = payment.payment_date if payment.payment_date else today_local()
 
     data = TransactionCreate(
         account_id=account_id,

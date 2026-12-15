@@ -1,5 +1,6 @@
 from datetime import datetime
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 import typer
 
@@ -9,8 +10,14 @@ from acct.formatters import print_json, print_success, print_table
 app = typer.Typer(help="Task/todo management")
 
 
+# The books' month follows Singapore time, like the server (app/business_date.py),
+# not the operator's machine: on the 1st before 08:00 SGT a UTC clock is still in
+# last month, and an operator abroad may be a day apart.
+_BUSINESS_TZ = ZoneInfo("Asia/Singapore")
+
+
 def _current_period() -> str:
-    return datetime.now().strftime("%Y-%m")
+    return datetime.now(_BUSINESS_TZ).strftime("%Y-%m")
 
 
 @app.command(name="list")
@@ -19,7 +26,7 @@ def list_tasks(
     status: Optional[str] = typer.Option(None, "--status", help="Filter by status"),
     category: Optional[str] = typer.Option(None, "--category", help="Filter by category"),
 ) -> None:
-    """List tasks. Defaults to current month."""
+    """List tasks. Defaults to the current month (Singapore time)."""
     params: dict = {}
     if period:
         params["period"] = period
