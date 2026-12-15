@@ -443,3 +443,36 @@ async def test_integration_credentials_belong_to_one_company(monkeypatch):
         monkeypatch.setattr(settings, "INTEGRATIONS_COMPANY", None)
         assert (await integration_company(s)).code == TEST_COMPANY_CODE
         await s.rollback()
+
+
+@pytest.mark.asyncio
+async def test_setup_cannot_complete_twice(client: AsyncClient):
+    """A setup token still open once setup is done must not mint another group admin."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.api.setup import _hash_token
+    from app.models.setup import SetupToken
+
+    async with ApiSessionLocal() as s:
+        s.add(SetupToken(token_hash=_hash_token("late-token"), company_name="Late",
+                         expires_at=datetime.now(timezone.utc) + timedelta(hours=1)))
+        await s.commit()
+    resp = await client.post("/api/setup/complete", json={
+        "token": "late-token", "email": f"late-{uuid.uuid4().hex[:6]}@test.com",
+        "password": "Passw0rd!long", "name": "Late",
+    })
+    assert resp.status_code == 403 and resp.json()["detail"] == "Setup is already complete"
+
+
+@pytest.mark.asyncio
+async def test_currencies_are_added_by_group_admins_only(client: AsyncClient):
+    email = f"co-admin-{uuid.uuid4().hex[:6]}@test.com"
+    resp = await client.post(f"/api/companies/{ctx['a']}/members",
+                             json={"email": email, "role": "superadmin", "name": "A Admin", "password": "password123"},
+                             headers=ctx["group"])
+    assert resp.status_code == 200, resp.text
+    async with ApiSessionLocal() as s:
+        uid = (await s.execute(select(User.id).where(User.email == email))).scalar_one()
+    body = {"code": "ZZQ", "name": "Test", "symbol": "Z", "display_precision": 2, "storage_precision": 6}
+    resp = await client.post("/api/settings/currencies", json=body, headers=_bearer(uid))
+    assert resp.status_code == 403

@@ -7,7 +7,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, field_validator
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -25,6 +25,9 @@ from app.services.auth import (
 from app.services.company import code_from_name, grant_role, list_companies, validate_code
 from app.services.task import seed_compliance_tasks
 from app.tenancy import set_company_context
+
+# Arbitrary constant for pg_advisory_xact_lock: one setup completion at a time.
+_SETUP_LOCK_KEY = 7_031_998_001
 
 router = APIRouter()
 
@@ -168,6 +171,13 @@ async def setup_complete(
     body: SetupCompleteRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> LoginResponse:
+    # Setup creates the first account, a group administrator, once. Serialise concurrent
+    # completions and refuse once anyone exists: a second setup token issued before the
+    # first completion must not mint another group admin.
+    await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _SETUP_LOCK_KEY})
+    if (await db.execute(select(User.id).limit(1))).first() is not None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Setup is already complete")
+
     token_hash = _hash_token(body.token)
 
     result = await db.execute(
@@ -219,8 +229,8 @@ async def setup_complete(
     if superadmin_role is not None:
         await grant_role(db, user.id, superadmin_role.id, company.id)
 
-    # Mark token as used
-    setup_token.used_at = now
+    # Mark this token, and every other one still open, as used: setup is over.
+    await db.execute(update(SetupToken).where(SetupToken.used_at.is_(None)).values(used_at=now))
     await db.flush()
 
     # Generate tokens for auto-login

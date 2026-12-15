@@ -228,6 +228,9 @@ async def create_currency(
     current_user: Annotated[AuthenticatedUser, Depends(require_permission("admin:manage_users"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> CurrencyResponse:
+    # Currencies are shared by every company of the group.
+    if not current_user.is_group_admin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Group administrators only (currencies are shared by all companies)")
     # Check for duplicate
     result = await db.execute(select(Currency).where(Currency.code == body.code))
     existing = result.scalar_one_or_none()
