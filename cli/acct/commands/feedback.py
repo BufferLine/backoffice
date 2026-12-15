@@ -1,9 +1,10 @@
-"""Send feedback about the backoffice to its maintainers.
+"""Send feedback about the backoffice to its maintainers (BufferLine).
 
-The CLI posts to the backend of the selected profile; that server signs the
-feedback with its own sender key and forwards it to the maintainers' inbox
-(see docs/feedback.md). Only what is passed here is sent: never ledger data.
+The CLI posts to the backend of the selected profile, which forwards it to
+BufferLine's feedback inbox (see docs/feedback.md). Only what is passed here is
+sent, after it is shown: never ledger data.
 """
+import re
 import sys
 from importlib import metadata
 from typing import Optional
@@ -21,6 +22,24 @@ MAX_TEXT = 4000
 MAX_COMMAND = 500
 MAX_ERROR = 4000
 TRUNCATED = "...(truncated)\n"
+
+# Characters that are invisible in the preview but readable by models (zero-width,
+# bidi overrides, Unicode tag characters, variation selectors, controls). Removed
+# before the preview so the person confirming sees everything that is sent.
+HIDDEN_CHARS = re.compile(
+    "[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f"
+    "\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u3164\uffa0"
+    "\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f"
+    "\U000e0000-\U000e007f\U000e0100-\U000e01ef]"
+)
+
+
+def _strip_hidden(value: Optional[str]) -> tuple[Optional[str], int]:
+    if value is None:
+        return None, 0
+    value = value.replace("\r\n", "\n").replace("\r", "\n")
+    cleaned, n = HIDDEN_CHARS.subn("", value)
+    return cleaned, n
 
 
 def cli_version() -> str:
@@ -50,8 +69,8 @@ def _describe(dest: Optional[dict]) -> str:
     if dest is None:
         return "unknown (this server has no feedback relay; upgrade it)"
     if not dest.get("configured"):
-        return "nowhere: this server has no FEEDBACK_UPSTREAM_URL, so nothing can be sent"
-    return f"{dest['upstream_url']} as sender '{dest['sender_id']}'"
+        return "nowhere: feedback is turned off on this server (FEEDBACK_UPSTREAM_URL), so nothing can be sent"
+    return f"{dest['upstream_url']} (installation {dest['install_id']})"
 
 
 @app.command()
@@ -65,6 +84,9 @@ def send(
     dry_run: bool = typer.Option(False, "--dry-run", help="Show exactly what would be sent, and send nothing"),
 ) -> None:
     """Send feedback to the backoffice maintainers (shows it first; asks before sending)."""
+    text, hidden = _strip_hidden(text)
+    command, n = _strip_hidden(command)
+    hidden += n
     if category not in CATEGORIES:
         print_error(f"--category must be one of: {', '.join(CATEGORIES)}")
         raise typer.Exit(2)
@@ -87,6 +109,8 @@ def send(
             print_error(f"Cannot read {error_file}: {e}")
             raise typer.Exit(2)
     if error is not None:
+        error, n = _strip_hidden(error)
+        hidden += n
         error = _tail(error, MAX_ERROR)
 
     payload = {"category": category, "text": text, "cli_version": cli_version()}
@@ -101,7 +125,9 @@ def send(
     typer.echo(f"  delivered:   {_describe(dest)}")
     typer.echo(f"  category:    {category}")
     typer.echo(f"  cli_version: {payload['cli_version']}")
-    typer.echo("  + added by the server: service 'backoffice', backend version")
+    typer.echo("  + added by the server: service 'backoffice', installation id, backend version")
+    if hidden:
+        typer.echo(f"  ! removed {hidden} invisible character(s) (zero-width, bidi, tag, control) from the text")
     if command:
         typer.echo(f"  command:     {command}")
     typer.echo("  text:")
@@ -116,7 +142,7 @@ def send(
         typer.echo("\nDry run: nothing was sent.")
         return
     if dest is not None and not dest.get("configured"):
-        print_error("This server is not configured to forward feedback (FEEDBACK_UPSTREAM_URL). Nothing was sent.")
+        print_error("Feedback is turned off on this server (FEEDBACK_UPSTREAM_URL is empty). Nothing was sent.")
         raise typer.Exit(1)
     if not yes and not typer.confirm("\nSend this feedback?", default=False):
         typer.echo("Not sent.")

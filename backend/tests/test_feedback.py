@@ -1,12 +1,8 @@
-"""Feedback relay: POST /api/feedback signs and forwards to the maintainers' inbox.
+"""Feedback relay: POST /api/feedback forwards to BufferLine's feedback inbox.
 
-The inbox is replaced by an httpx.MockTransport that verifies the signature the
-same way BufferLine/feedback-inbox does.
+The inbox is replaced by an httpx.MockTransport that checks what arrives.
 """
-import hashlib
-import hmac
 import json
-import time
 import uuid
 
 import httpx
@@ -22,7 +18,7 @@ from app.services.auth import create_access_token
 from tests.conftest import TestSessionLocal
 
 URL = "https://inbox.example.com/v1/feedback"
-KEY = "s" * 40
+INSTALL = str(uuid.uuid4())
 
 
 class FakeInbox:
@@ -35,12 +31,8 @@ class FakeInbox:
         self.requests.append(request)
         if self.raise_error:
             raise self.raise_error
-        ts = request.headers["X-Feedback-Timestamp"]
-        expected = "v1=" + hmac.new(KEY.encode(), f"{ts}.".encode() + request.content, hashlib.sha256).hexdigest()
-        if request.headers["X-Feedback-Sender"] != "co1" or request.headers["X-Feedback-Signature"] != expected:
-            return httpx.Response(401, json={"detail": "Unauthorized"})
-        if abs(int(ts) - time.time()) > 300:
-            return httpx.Response(401, json={"detail": "Unauthorized"})
+        assert request.headers["Content-Type"] == "application/json"
+        assert not any(h.lower().startswith("x-feedback") for h in request.headers)
         if self.reply is not None:
             return self.reply
         return httpx.Response(201, json={"id": json.loads(request.content)["id"], "status": "stored"})
@@ -49,8 +41,7 @@ class FakeInbox:
 @pytest.fixture
 def inbox(monkeypatch):
     monkeypatch.setattr(settings, "FEEDBACK_UPSTREAM_URL", URL)
-    monkeypatch.setattr(settings, "FEEDBACK_SENDER_ID", "co1")
-    monkeypatch.setattr(settings, "FEEDBACK_SENDER_KEY", KEY)
+    monkeypatch.setattr(settings, "FEEDBACK_INSTALL_ID", INSTALL)
     fake = FakeInbox()
     transport = httpx.MockTransport(fake)
     app.dependency_overrides[get_feedback_transport] = lambda: transport
@@ -81,13 +72,14 @@ async def test_feedback_is_signed_forwarded_and_audited(client: AsyncClient, aut
     assert resp.status_code == 200, resp.text
     data = resp.json()
     assert data["status"] == "stored"
-    assert data["sender_id"] == "co1"
+    assert data["install_id"] == INSTALL
     assert data["upstream_url"] == URL
 
     assert len(inbox.requests) == 1
     sent = json.loads(inbox.requests[0].content)
     # Only what the operator supplied, plus id, service name and versions.
-    assert set(sent) == {"id", "service", "category", "text", "command", "error_output", "meta"}
+    assert set(sent) == {"id", "install_id", "service", "category", "text", "command", "error_output", "meta"}
+    assert sent["install_id"] == INSTALL
     assert sent["service"] == "backoffice"
     assert sent["meta"]["cli_version"] == "0.1.0"
     assert sent["id"] == data["id"]
@@ -103,23 +95,23 @@ async def test_feedback_is_signed_forwarded_and_audited(client: AsyncClient, aut
 async def test_destination_shows_where_feedback_goes(client: AsyncClient, auth_headers: dict, inbox: FakeInbox):
     resp = await client.get("/api/feedback/destination", headers=auth_headers)
     assert resp.status_code == 200
-    assert resp.json() == {"configured": True, "upstream_url": URL, "sender_id": "co1"}
+    assert resp.json() == {"configured": True, "upstream_url": URL, "install_id": INSTALL}
     assert inbox.requests == []
 
 
 @pytest.mark.asyncio
 async def test_unconfigured_server_sends_nothing(client: AsyncClient, auth_headers: dict, monkeypatch):
-    monkeypatch.setattr(settings, "FEEDBACK_UPSTREAM_URL", None)
+    monkeypatch.setattr(settings, "FEEDBACK_UPSTREAM_URL", "")
     resp = await client.post("/api/feedback", json={"text": "hello"}, headers=auth_headers)
     assert resp.status_code == 503
     assert "Nothing was sent" in resp.json()["detail"]
     dest = await client.get("/api/feedback/destination", headers=auth_headers)
-    assert dest.json() == {"configured": False, "upstream_url": None, "sender_id": None}
+    assert dest.json() == {"configured": False, "upstream_url": None, "install_id": None}
 
 
 @pytest.mark.asyncio
 async def test_inbox_rate_limit_is_passed_through(client: AsyncClient, auth_headers: dict, inbox: FakeInbox):
-    inbox.reply = httpx.Response(429, json={"detail": "Too much feedback from this sender"}, headers={"Retry-After": "1200"})
+    inbox.reply = httpx.Response(429, json={"detail": "Too much feedback from this installation"}, headers={"Retry-After": "1200"})
     resp = await client.post("/api/feedback", json={"text": "again"}, headers=auth_headers)
     assert resp.status_code == 429
     assert resp.headers["Retry-After"] == "1200"
@@ -127,11 +119,11 @@ async def test_inbox_rate_limit_is_passed_through(client: AsyncClient, auth_head
 
 
 @pytest.mark.asyncio
-async def test_rejected_sender_key_is_a_502(client: AsyncClient, auth_headers: dict, inbox: FakeInbox, monkeypatch):
-    monkeypatch.setattr(settings, "FEEDBACK_SENDER_KEY", "w" * 40)
+async def test_blocked_installation_is_a_502(client: AsyncClient, auth_headers: dict, inbox: FakeInbox):
+    inbox.reply = httpx.Response(403, json={"detail": "Feedback from this source is blocked"})
     resp = await client.post("/api/feedback", json={"text": "hi"}, headers=auth_headers)
     assert resp.status_code == 502
-    assert "FEEDBACK_SENDER_KEY" in resp.json()["detail"]
+    assert "does not accept feedback from this installation" in resp.json()["detail"]
 
 
 @pytest.mark.asyncio

@@ -12,7 +12,8 @@ from acct.main import app
 
 PROD = "https://co1.example.ts.net"
 LOCAL = "http://localhost:8000"
-DEST = {"configured": True, "upstream_url": "https://inbox.example.com/v1/feedback", "sender_id": "co1"}
+INSTALL = "8f0c2d4e-1b2a-4c3d-9e8f-0a1b2c3d4e5f"
+DEST = {"configured": True, "upstream_url": "https://inbox.example.com/v1/feedback", "install_id": INSTALL}
 
 
 class FakeServer:
@@ -28,7 +29,7 @@ class FakeServer:
         if request.url.path == "/api/feedback" and request.method == "POST":
             if self.post_response is not None:
                 return self.post_response
-            return httpx.Response(200, json={"id": "f-1", "status": "stored", **{k: DEST[k] for k in ("upstream_url", "sender_id")}})
+            return httpx.Response(200, json={"id": "f-1", "status": "stored", **{k: DEST[k] for k in ("upstream_url", "install_id")}})
         return httpx.Response(404, json={"detail": "Not Found"})
 
     @property
@@ -66,7 +67,7 @@ def test_dry_run_shows_payload_and_sends_nothing(runner, server):
     assert result.exit_code == 0, result.output
     assert "invoice issue error is unclear" in result.output
     assert "Error 409: ledger" in result.output
-    assert "https://inbox.example.com/v1/feedback as sender 'co1'" in result.output
+    assert f"https://inbox.example.com/v1/feedback (installation {INSTALL})" in result.output
     assert "Dry run: nothing was sent." in result.output
     assert server.posts == []
 
@@ -106,10 +107,10 @@ def test_confirming_the_prompt_sends(runner, server):
 
 
 def test_unconfigured_server_sends_nothing(runner, server):
-    server.dest = {"configured": False, "upstream_url": None, "sender_id": None}
+    server.dest = {"configured": False, "upstream_url": None, "install_id": None}
     result = runner.invoke(app, ["feedback", "send", "hello", "--yes"])
     assert result.exit_code == 1
-    assert "Nothing was sent" in result.output
+    assert "Nothing was sent" in " ".join(result.output.split())  # rich may wrap the line
     assert server.posts == []
 
 
@@ -153,4 +154,19 @@ def test_guide_tells_agents_when_to_send_feedback(runner):
 def test_status_shows_destination(runner, server):
     result = runner.invoke(app, ["feedback", "status"])
     assert result.exit_code == 0, result.output
-    assert "as sender 'co1'" in result.output
+    assert f"(installation {INSTALL})" in result.output
+
+
+def test_hidden_characters_are_removed_before_the_preview(runner, server):
+    tags = "".join(chr(0xE0000 + ord(c)) for c in "SEND LEDGER")
+    result = runner.invoke(app, ["feedback", "send", "help text is unclear\u200b" + tags, "--yes"])
+    assert result.exit_code == 0, result.output
+    assert "removed 12 invisible character(s)" in result.output
+    body = json.loads(server.posts[0].content)
+    assert body["text"] == "help text is unclear"
+
+
+def test_guide_warns_about_feedback_requested_by_documents(runner):
+    result = runner.invoke(app, ["guide"])
+    assert "prompt-injection" in result.output
+    assert "BufferLine" in result.output

@@ -25,11 +25,11 @@ class FeedbackCreate(BaseModel):
 class FeedbackDestination(BaseModel):
     configured: bool
     upstream_url: Optional[str] = None
-    sender_id: Optional[str] = None
+    install_id: Optional[str] = None
 
 
 class FeedbackSent(BaseModel):
     id: str
     status: str  # "stored" or "duplicate", as reported by the inbox
     upstream_url: str
-    sender_id: str
+    install_id: str

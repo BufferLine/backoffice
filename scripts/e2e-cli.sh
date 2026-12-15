@@ -775,7 +775,7 @@ fi
 fi  # LOAN_ID guard
 
 # -------------------------------------------------------------------------
-# Feedback — the E2E server has no FEEDBACK_UPSTREAM_URL, so nothing may leave it
+# Feedback — the E2E server has no feedback inbox configured, so nothing may leave it
 # -------------------------------------------------------------------------
 echo ""
 echo "[Feedback]"
@@ -795,7 +795,7 @@ else
 fi
 
 OUTPUT=$(acct_run feedback send "e2e: should not leave" --yes)
-if echo "$OUTPUT" | grep -q "Nothing was sent"; then
+if echo "$OUTPUT" | tr -s '\n ' ' ' | grep -q "Nothing was sent"; then
   pass "acct feedback send refuses without an upstream"
 else
   fail "acct feedback send without upstream" "$OUTPUT"

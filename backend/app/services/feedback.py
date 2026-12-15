@@ -1,15 +1,15 @@
-"""Forward operator feedback to the BufferLine feedback inbox (shared by all services).
+"""Forward operator feedback to BufferLine's feedback inbox (shared by its services).
 
-The request is signed with this deployment's sender key (HMAC-SHA256 over
-"<unix timestamp>.<raw body>"), so the inbox can tell senders apart, rate-limit
-them separately and revoke one without touching the others. The key lives only
-in this server's environment, never on operator machines.
+The backoffice is open source and runs on servers BufferLine does not control, so
+there is no shared secret: the inbox accepts feedback openly and limits it per IP and
+per installation. This server sends only what the operator typed and confirmed, plus
+an installation id and versions.
 """
 
 import hashlib
 import hmac
 import json
-import time
+import re
 import uuid
 from dataclasses import dataclass
 from importlib import metadata
@@ -20,6 +20,22 @@ import httpx
 from app.config import settings
 
 TIMEOUT_SECONDS = 10.0
+SERVICE = "backoffice"  # this service's name in the shared BufferLine feedback inbox
+
+# Characters that hide text from people but not from models: zero-width, bidi
+# overrides/isolates, Unicode tag characters (ASCII smuggling), variation selectors,
+# control characters except tab/newline. Stripped so the operator's confirmation shows
+# everything that is sent (an injected agent cannot smuggle hidden text past it).
+HIDDEN_CHARS = re.compile(
+    "[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f"
+    "\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u3164\uffa0"
+    "\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\ufe00-\ufe0f"
+    "\U000e0000-\U000e007f\U000e0100-\U000e01ef]"
+)
+
+
+def strip_hidden(text: str) -> str:
+    return HIDDEN_CHARS.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
 
 
 def backend_version() -> str:
@@ -29,22 +45,23 @@ def backend_version() -> str:
         return "unknown"
 
 
-def sign(key: str, timestamp: int, body: bytes) -> str:
-    mac = hmac.new(key.encode(), f"{timestamp}.".encode() + body, hashlib.sha256)
-    return "v1=" + mac.hexdigest()
-
-
-SERVICE = "backoffice"  # this service's name in the shared BufferLine feedback inbox
+def install_id() -> str:
+    """Stable per installation; derived one-way from JWT_SECRET unless configured."""
+    if settings.FEEDBACK_INSTALL_ID:
+        return settings.FEEDBACK_INSTALL_ID
+    digest = hmac.new(settings.JWT_SECRET.encode(), b"bufferline-feedback-install-id", hashlib.sha256).digest()
+    return str(uuid.UUID(bytes=digest[:16], version=4))
 
 
 def build_payload(feedback_id: uuid.UUID, data: dict[str, Any]) -> dict[str, Any]:
-    payload: dict[str, Any] = {"id": str(feedback_id), "service": SERVICE}
+    payload: dict[str, Any] = {"id": str(feedback_id), "install_id": install_id(), "service": SERVICE}
     for field in ("category", "text", "command", "error_output"):
-        if data.get(field) is not None:
-            payload[field] = data[field]
+        value = data.get(field)
+        if value is not None:
+            payload[field] = strip_hidden(value) if isinstance(value, str) else value
     meta = {"backend_version": backend_version()}
     if data.get("cli_version"):
-        meta["cli_version"] = data["cli_version"]
+        meta["cli_version"] = strip_hidden(data["cli_version"])
     payload["meta"] = meta
     return payload
 
@@ -61,16 +78,11 @@ async def send_upstream(
     payload: dict[str, Any], transport: Optional[httpx.AsyncBaseTransport] = None
 ) -> UpstreamResult:
     body = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode()
-    ts = int(time.time())
-    headers = {
-        "Content-Type": "application/json",
-        "X-Feedback-Sender": settings.FEEDBACK_SENDER_ID or "",
-        "X-Feedback-Timestamp": str(ts),
-        "X-Feedback-Signature": sign(settings.FEEDBACK_SENDER_KEY or "", ts, body),
-    }
     try:
         async with httpx.AsyncClient(transport=transport, timeout=TIMEOUT_SECONDS) as client:
-            resp = await client.post(settings.FEEDBACK_UPSTREAM_URL or "", content=body, headers=headers)
+            resp = await client.post(
+                settings.FEEDBACK_UPSTREAM_URL or "", content=body, headers={"Content-Type": "application/json"}
+            )
     except httpx.HTTPError as e:
         return UpstreamResult(0, f"{type(e).__name__}")
     try:

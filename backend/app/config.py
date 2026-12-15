@@ -10,6 +10,11 @@ _WEAK_JWT_SECRETS = frozenset({
 })
 
 
+# BufferLine's feedback inbox (BufferLine/feedback-inbox). None until it is deployed:
+# then feedback is off unless FEEDBACK_UPSTREAM_URL is set.
+DEFAULT_FEEDBACK_UPSTREAM_URL: str | None = None
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
@@ -67,11 +72,13 @@ class Settings(BaseSettings):
     ONCHAIN_MIN_CONFIRMATIONS_ETHEREUM: int = 12
     ONCHAIN_MIN_CONFIRMATIONS_BASE: int = 30
 
-    # Operator feedback relay (`acct feedback send`). Unset URL = nothing leaves this
-    # deployment. The sender id and key are issued by the maintainers' feedback inbox.
-    FEEDBACK_UPSTREAM_URL: str | None = None
-    FEEDBACK_SENDER_ID: str | None = None
-    FEEDBACK_SENDER_KEY: str | None = None
+    # Operator feedback (`acct feedback send`) goes to BufferLine's feedback inbox by
+    # default, only when an operator sends it and confirms it. Set FEEDBACK_UPSTREAM_URL
+    # to "" to turn it off, or to another inbox. See docs/feedback.md.
+    FEEDBACK_UPSTREAM_URL: str | None = DEFAULT_FEEDBACK_UPSTREAM_URL
+    # Random-looking, stable id for this installation (not a secret). Derived from
+    # JWT_SECRET when unset; the inbox uses it for per-installation rate limits.
+    FEEDBACK_INSTALL_ID: str | None = None
 
     @model_validator(mode="after")
     def _normalize_settings(self) -> Self:
@@ -91,19 +98,24 @@ class Settings(BaseSettings):
                 "JWT_SECRET is using a default value — do not use in production"
             )
 
+        if self.FEEDBACK_INSTALL_ID is not None:
+            import uuid as _uuid
+
+            try:
+                self.FEEDBACK_INSTALL_ID = str(_uuid.UUID(self.FEEDBACK_INSTALL_ID))
+            except ValueError:
+                raise ValueError("FEEDBACK_INSTALL_ID must be a UUID") from None
         if self.FEEDBACK_UPSTREAM_URL:
             url = self.FEEDBACK_UPSTREAM_URL.strip()
             local = url.startswith(("http://localhost", "http://127.0.0.1"))
             if not (url.startswith("https://") or local):
                 raise ValueError("FEEDBACK_UPSTREAM_URL must use https:// (feedback can contain financial details)")
-            if self.FEEDBACK_SENDER_KEY is not None and len(self.FEEDBACK_SENDER_KEY) < 32:
-                raise ValueError("FEEDBACK_SENDER_KEY must be at least 32 characters")
             self.FEEDBACK_UPSTREAM_URL = url
         return self
 
     @property
     def feedback_configured(self) -> bool:
-        return bool(self.FEEDBACK_UPSTREAM_URL and self.FEEDBACK_SENDER_ID and self.FEEDBACK_SENDER_KEY)
+        return bool(self.FEEDBACK_UPSTREAM_URL)
 
     @property
     def cors_origins_list(self) -> list[str]:

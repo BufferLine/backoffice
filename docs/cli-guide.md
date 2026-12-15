@@ -28,10 +28,11 @@ acct guide
 
 ### `acct feedback send`
 
-Send feedback about the backoffice to its maintainers: a confusing command, an unhelpful
-error, a missing workflow, a bug. It goes to the backend of the selected profile, which
-forwards it (signed with that server's sender key) to the BufferLine feedback inbox. Only
-what you pass is sent; the CLI prints it with the destination and asks before sending.
+Send feedback about the backoffice to its maintainers (BufferLine): a confusing command, an
+unhelpful error, a missing workflow, a bug. It goes to the backend of the selected profile,
+which forwards it to BufferLine's feedback inbox. Only what you pass is sent (plus an
+installation id and versions); the CLI removes invisible characters, prints exactly what
+will be sent and where, and asks before sending.
 
 ```bash
 acct feedback send "invoice issue fails with 409 but does not say which ledger setting is missing" \
@@ -48,14 +49,14 @@ acct -p co3 feedback send "..." --category idea                                 
 | `--dry-run` | show exactly what would be sent, send nothing |
 | `--yes`, `-y` | skip the confirmation prompt |
 
-Text is limited to 4000 characters. A `429` means the inbox's rate limit for this deployment
-was reached; the CLI says when to retry. If the server has no `FEEDBACK_UPSTREAM_URL`, nothing
-is sent. See [feedback.md](feedback.md).
+Text is limited to 4000 characters. A `429` means the inbox's rate limit was reached; the CLI
+says when to retry. If the server's `FEEDBACK_UPSTREAM_URL` is empty, feedback is off and
+nothing is sent. See [feedback.md](feedback.md).
 
 ### `acct feedback status`
 
-Show where this profile's server delivers feedback (inbox URL and sender id), or that it is
-not configured.
+Show where this profile's server delivers feedback (inbox URL and installation id), or that
+feedback is turned off.
 
 ---
 
