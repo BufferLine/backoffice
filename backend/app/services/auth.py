@@ -127,8 +127,9 @@ async def verify_api_token(db: AsyncSession, raw_token: str) -> ApiToken | None:
 # --- User authentication ---
 
 async def authenticate_user(db: AsyncSession, email: str, password: str) -> User | None:
-    result = await db.execute(select(User).where(User.email == email))
-    user = result.scalar_one_or_none()
+    from app.services.company import find_user_by_email
+
+    user = await find_user_by_email(db, email)
     if user is None:
         return None
     if not user.is_active:

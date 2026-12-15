@@ -27,6 +27,8 @@ from app.services.company import (
     grant_role,
     list_companies,
     list_memberships,
+    member_company_ids,
+    find_user_by_email,
 )
 from app.tenancy import set_company_context
 
@@ -139,20 +141,47 @@ async def add_member(
     role = (await db.execute(select(Role).where(Role.name == body.role))).scalar_one_or_none()
     if role is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Role '{body.role}' not found")
-    user = (await db.execute(select(User).where(User.email == body.email))).scalar_one_or_none()
-    created = False
-    if user is not None and (body.name or body.password):
+    user = await find_user_by_email(db, body.email)
+    created = reset = False
+    if user is not None and (body.name or (body.password and not body.reset_password)):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="A user with this email already exists; omit name and password (CLI: --name, --password) to add them",
+            detail=(f"{user.email} already has an account: name and password are only for new users "
+                    "(to set a new password: reset_password; CLI: --reset-password --password ...)"),
         )
+    if user is not None and company.id not in await member_company_ids(db, user.id):
+        # Whoever created this account set its password, perhaps an admin of another company
+        # who registered this person's email first. Adding it as it is must be a choice.
+        if body.reset_password:
+            if not body.password:
+                raise HTTPException(status_code=422, detail="reset_password needs password (CLI: --password)")
+            user.password_hash = hash_password(body.password)
+            user.is_active = True
+            reset = True
+        elif not body.existing:
+            others = sorted(m.company.code for m in await list_memberships(db, user.id, active_only=False))
+            where = f"member of: {', '.join(others)}" if others else "member of no company"
+            state = "" if user.is_active else ", deactivated"
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(f"{user.email} already has an account ({where}{state}). Whoever set its password can "
+                        "sign in as it. If it is this person's own account, add it as it is (existing; CLI: "
+                        "--existing); otherwise set a new password first (reset_password + password; CLI: "
+                        "--reset-password --password ...), which also reactivates it."),
+            )
+        elif not user.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"{user.email}'s account is deactivated; set a new password to reactivate it (CLI: --reset-password --password ...)",
+            )
     if user is None:
         if not (body.name and body.password):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="User not found; pass name and password (CLI: --name, --password) to create them",
             )
-        user = User(email=body.email, name=body.name, password_hash=hash_password(body.password), is_active=True)
+        user = User(email=body.email.strip().lower(), name=body.name,
+                    password_hash=hash_password(body.password), is_active=True)
         db.add(user)
         try:
             async with db.begin_nested():
@@ -165,7 +194,8 @@ async def add_member(
         await set_company_context(db, company.id)
         await AuditService(db).log(
             action="company.member_add", entity_type="user", entity_id=user.id, actor_id=admin.id,
-            input_data={"company": company.code, "email": body.email, "role": role.name, "created_user": created},
+            input_data={"company": company.code, "email": body.email, "role": role.name,
+                        "created_user": created, "password_reset": reset},
         )
     roles = {m.company.id: [r.name for r in m.roles] for m in await list_memberships(db, admin.id, active_only=False)}
     return _response(company, roles.get(company.id, []))

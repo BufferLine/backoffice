@@ -52,6 +52,11 @@ class MemberAdd(BaseModel):
     # Only to create a user who does not exist yet (e.g. staff of a newly added company).
     name: str | None = None
     password: str | None = None
+    # An account that already exists (its password was set by whoever created it):
+    # existing=True adds it as it is (it is the same person); reset_password=True sets
+    # `password` on it first, so a password someone else knew stops working.
+    existing: bool = False
+    reset_password: bool = False
 
     @field_validator("password")
     @classmethod

@@ -4,7 +4,7 @@ import re
 import uuid
 from dataclasses import dataclass, field
 
-from sqlalchemy import delete, insert, select
+from sqlalchemy import delete, func, insert, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -136,6 +136,14 @@ async def is_member(db: AsyncSession, user_id: uuid.UUID, company_id: uuid.UUID)
         .limit(1)
     )
     return row.first() is not None
+
+
+async def find_user_by_email(db: AsyncSession, email: str) -> User | None:
+    """The account for an email, ignoring case (Bob@x.com and bob@x.com are one person)."""
+    result = await db.execute(
+        select(User).where(func.lower(User.email) == email.strip().lower()).order_by(User.created_at).limit(1)
+    )
+    return result.scalar_one_or_none()
 
 
 async def member_company_ids(db: AsyncSession, user_id: uuid.UUID) -> set[uuid.UUID]:

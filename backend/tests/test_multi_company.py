@@ -207,14 +207,18 @@ async def test_membership_is_per_company(client: AsyncClient):
     assert uid not in {u["id"] for u in (await client.get("/api/users", headers=hb)).json()}
     assert (await client.patch(f"/api/users/{uid}", json={"name": "x"}, headers=hb)).status_code == 404
 
-    # An existing user joins B only with a role; then they hold two memberships.
-    resp = await client.post("/api/users/invite", json={"email": email, "name": "x"}, headers=hb)
-    assert resp.status_code == 409
+    # An existing account joins B only by a group admin's explicit choice, shown whose it is.
     resp = await client.post(
         "/api/users/invite", json={"email": email, "name": "x", "role_id": str(viewer)}, headers=hb
     )
-    assert resp.status_code == 201, resp.text
-    assert (await client.get("/api/clients", headers=member)).status_code == 400
+    assert resp.status_code == 409 and "add-member" in resp.json()["detail"]
+    resp = await client.post(f"/api/companies/{ctx['b']}/members", json={"email": email, "role": "viewer"},
+                             headers=ctx["group"])
+    assert resp.status_code == 409 and f"member of: {ctx['a']}" in resp.json()["detail"]
+    resp = await client.post(f"/api/companies/{ctx['b']}/members",
+                             json={"email": email.upper(), "role": "viewer", "existing": True}, headers=ctx["group"])
+    assert resp.status_code == 200, resp.text
+    assert (await client.get("/api/clients", headers=member)).status_code == 400  # two memberships now
 
 
 @pytest.mark.asyncio
@@ -250,7 +254,8 @@ async def test_company_admins_cannot_reach_other_companies_users(client: AsyncCl
     assert (await client.get("/api/clients", headers=_bearer(a_user))).status_code == 200  # still one company
 
     # Once they work for both, B's admin cannot change their shared account...
-    resp = await client.post(f"/api/companies/{ctx['b']}/members", json={"email": a_only, "role": "viewer"}, headers=group)
+    resp = await client.post(f"/api/companies/{ctx['b']}/members",
+                             json={"email": a_only, "role": "viewer", "existing": True}, headers=group)
     assert resp.status_code == 200
     for change in ({"name": "Renamed by B"}, {"is_active": False}):
         assert (await client.patch(f"/api/users/{a_user}", json=change, headers=hb)).status_code == 403
@@ -515,3 +520,51 @@ async def test_startup_check_finds_a_table_without_isolation():
             assert await missing_isolation(conn, tables) == ["clients"]
         finally:
             await conn.rollback()
+
+
+@pytest.mark.asyncio
+async def test_a_company_admin_cannot_plant_an_account_for_another_company(client: AsyncClient):
+    """Pre-registering someone's email (with a password you know) must not get you into their company."""
+    group = ctx["group"]
+    mallory = f"mallory-{uuid.uuid4().hex[:6]}@test.com"
+    resp = await client.post(f"/api/companies/{ctx['a']}/members",
+                             json={"email": mallory, "role": "admin", "name": "M", "password": "password123"},
+                             headers=group)
+    assert resp.status_code == 200, resp.text
+    async with ApiSessionLocal() as s:
+        hm = _bearer((await s.execute(select(User.id).where(User.email == mallory))).scalar_one())
+        viewer = (await s.execute(select(Role.id).where(Role.name == "viewer"))).scalar_one()
+
+    carol = f"carol-{uuid.uuid4().hex[:6]}@test.com"
+    resp = await client.post("/api/users/invite", headers=hm, json={
+        "email": carol, "name": "Carol", "password": "MalloryKnows1", "role_id": str(viewer)})
+    assert resp.status_code == 201, resp.text
+    carol_id = resp.json()["id"]
+    # A case variant of an existing email is the same account.
+    resp = await client.post("/api/users/invite", headers=hm, json={
+        "email": carol.upper(), "name": "C", "password": "MalloryKnows1", "role_id": str(viewer)})
+    assert resp.status_code == 409
+    # Leaving it in no company deactivates it: it cannot wait to be picked up.
+    resp = await client.delete(f"/api/users/{carol_id}/roles/{viewer}", headers=hm)
+    assert resp.status_code == 200, resp.text
+    assert not await _can_sign_in(carol, "MalloryKnows1")
+
+    # The group admin onboarding Carol to B is told about the account, not walked into it.
+    resp = await client.post(f"/api/companies/{ctx['b']}/members", json={"email": carol, "role": "accountant"},
+                             headers=group)
+    assert resp.status_code == 409 and "member of no company, deactivated" in resp.json()["detail"]
+    resp = await client.post(f"/api/companies/{ctx['b']}/members",
+                             json={"email": carol, "role": "accountant", "existing": True}, headers=group)
+    assert resp.status_code == 409 and "deactivated" in resp.json()["detail"]
+    resp = await client.post(f"/api/companies/{ctx['b']}/members", headers=group, json={
+        "email": carol, "role": "accountant", "reset_password": True, "password": "CarolOwnPw123"})
+    assert resp.status_code == 200, resp.text
+    assert not await _can_sign_in(carol, "MalloryKnows1")
+    assert await _can_sign_in(carol.upper(), "CarolOwnPw123")
+
+
+async def _can_sign_in(email: str, password: str) -> bool:
+    from app.services.auth import authenticate_user
+
+    async with ApiSessionLocal() as s:
+        return await authenticate_user(s, email, password) is not None

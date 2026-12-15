@@ -24,7 +24,7 @@ from app.schemas.user import (
 from app.services.audit import AuditService
 from app.services.auth import hash_password
 from app.tenancy import set_company_context
-from app.services.company import grant_role, member_company_ids, revoke_role, roles_in_company
+from app.services.company import find_user_by_email, grant_role, member_company_ids, revoke_role, roles_in_company
 
 router = APIRouter()
 
@@ -75,19 +75,19 @@ async def invite_user(
     current_user: Annotated[AuthenticatedUser, Depends(require_permission("admin:manage_users"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> UserResponse:
-    """Create a user, or add an existing user of the group to this company (needs role_id)."""
+    """Create a new user in this company. Existing accounts are added by a group administrator
+    (POST /api/companies/{code}/members), who sees whose account it is first."""
     company_id = current_user.company_id
     role = await _get_role(db, body.role_id) if body.role_id else None
 
-    user = (await db.execute(select(User).where(User.email == body.email))).scalar_one_or_none()
+    user = await find_user_by_email(db, body.email)
     if user is not None:
-        # Only a group administrator brings an existing user of the group into another
-        # company; everyone else gets the same answer whether or not the email is used
-        # elsewhere, so this does not reveal who works for the other companies.
-        if not current_user.is_group_admin or company_id in await member_company_ids(db, user.id):
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A user with this email already exists")
-        if role is None:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Pass role_id to add this user here")
+        # The same answer whether or not the email is used in another company (emails are
+        # compared ignoring case, so Bob@x.com cannot shadow bob@x.com).
+        detail = "A user with this email already exists"
+        if current_user.is_group_admin:
+            detail += "; add the existing account with: acct company add-member CODE --email ... --role ..."
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
     else:
         if body.password is None:
             raise HTTPException(status_code=422, detail="password is required for a new user")
@@ -95,7 +95,7 @@ async def invite_user(
             # A user with no role belongs to no company; only group admins may leave one so.
             raise HTTPException(status_code=422, detail="role_id is required: a new user joins this company with a role")
         user = User(
-            email=body.email,
+            email=body.email.strip().lower(),
             name=body.name,
             password_hash=hash_password(body.password),
             is_active=True,
@@ -243,8 +243,14 @@ async def remove_role(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Role not assigned to this user",
         )
+    # Left in no company by a company admin: deactivate the account, so an account its
+    # creator knows the password of cannot wait, unseen, to be added to another company.
+    deactivated = False
+    if not current_user.is_group_admin and not await member_company_ids(db, user.id):
+        user.is_active = False
+        deactivated = True
     await AuditService(db).log(
         action="user.role_remove", entity_type="user", entity_id=user.id, actor_id=current_user.id,
-        input_data={"role_id": str(role_id)},
+        input_data={"role_id": str(role_id), "account_deactivated": deactivated},
     )
     return await _user_to_response(db, user, current_user.company_id)
