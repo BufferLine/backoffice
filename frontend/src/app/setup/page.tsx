@@ -4,6 +4,7 @@ import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
 import type { AuthTokens } from "@/lib/types";
+import { startCompanySession } from "@/lib/company";
 
 export default function SetupPage() {
   return (
@@ -51,6 +52,7 @@ function SetupForm() {
       if (data.refresh_token) {
         localStorage.setItem("refresh_token", data.refresh_token);
       }
+      startCompanySession();
       router.push("/");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Setup failed");

@@ -14,7 +14,8 @@ export class ApiError extends Error {
 function isCompanyChoiceError(status: number, detail: string): boolean {
   return (
     (status === 400 && detail.includes("several companies")) ||
-    (status === 403 && detail.startsWith("No access to company"))
+    (status === 403 &&
+      (detail.startsWith("No access to company") || /^Company '.*' is inactive/.test(detail)))
   );
 }
 

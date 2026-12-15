@@ -1,11 +1,25 @@
 // The company this tab acts for (users of several companies only; one company needs no
 // choice). Kept per tab, so switching company in one tab never sends another tab's open
 // form to a different company; a new tab starts from the last choice.
+//
+// A choice belongs to the sign-in that made it: signing in (in any tab) starts a new
+// "owner", and a tab whose stored choice was made under another one drops it, so a tab
+// left open never acts for the previous user's company.
 const KEY = "company";
+const OWNER = "company-owner";
 const EVENT = "company-change";
+
+function currentOwner(): string {
+  return localStorage.getItem(OWNER) ?? "";
+}
 
 export function getCompany(): string | null {
   if (typeof window === "undefined") return null;
+  const owner = currentOwner();
+  if (sessionStorage.getItem(OWNER) !== owner) {
+    sessionStorage.removeItem(KEY);
+    sessionStorage.setItem(OWNER, owner);
+  }
   const tab = sessionStorage.getItem(KEY);
   if (tab) return tab;
   const last = localStorage.getItem(KEY);
@@ -14,6 +28,7 @@ export function getCompany(): string | null {
 }
 
 export function setCompany(code: string): void {
+  sessionStorage.setItem(OWNER, currentOwner());
   sessionStorage.setItem(KEY, code);
   localStorage.setItem(KEY, code);
   window.dispatchEvent(new Event(EVENT));
@@ -25,7 +40,18 @@ export function clearCompany(): void {
   window.dispatchEvent(new Event(EVENT));
 }
 
+/** After signing in: forget every tab's choice made under an earlier sign-in. */
+export function startCompanySession(): void {
+  localStorage.setItem(OWNER, crypto.randomUUID());
+  clearCompany();
+}
+
 export function subscribeCompany(onChange: () => void): () => void {
+  // "storage" fires when another tab signs in or changes the shared choice.
   window.addEventListener(EVENT, onChange);
-  return () => window.removeEventListener(EVENT, onChange);
+  window.addEventListener("storage", onChange);
+  return () => {
+    window.removeEventListener(EVENT, onChange);
+    window.removeEventListener("storage", onChange);
+  };
 }

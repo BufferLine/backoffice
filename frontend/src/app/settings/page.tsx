@@ -105,10 +105,11 @@ export default function SettingsPage() {
 
     async function loadAccount() {
       try {
-        const data = await api.get<Me>("/api/auth/me");
+        let data = await api.get<Me>("/api/auth/me");
         const stored = getCompany();
         if (stored && !data.companies.some((c) => c.code === stored)) {
           clearCompany(); // removed from it, or it was deactivated
+          data = await api.get<Me>("/api/auth/me"); // without it: maybe your only company
         }
         if (!cancelled) {
           setMe(data);
@@ -170,8 +171,9 @@ export default function SettingsPage() {
       <div className="mx-auto flex max-w-7xl flex-col gap-8">
         {me && me.companies.length === 0 && (
           <p className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-            You do not belong to any company yet, so there is nothing to show. Ask a group
-            administrator to add you (acct company add-member).
+            {me.is_group_admin
+              ? "You are not a member of any active company. Add yourself to one (acct company add-member CODE --email <you> --role superadmin), or reactivate it (acct company update CODE --active)."
+              : "You do not belong to any active company, so there is nothing to show. Your company may have been deactivated; ask a group administrator."}
           </p>
         )}
         {me && me.companies.length > 1 && (
