@@ -94,6 +94,9 @@ One system can hold several companies of a group; every record belongs to one of
 - Never copy UUIDs (accounts, clients...) from one company into another: they are
   different books. Keep your notes per company.
 - Group administrators add companies at runtime: acct company create --code co9 --name "..."
+  The creator joins it, so from then on they (and their API tokens) need --company.
+- An error "No access to company 'X'" means the chosen code is stale: the message says
+  where it came from (--company, ACCT_COMPANY or 'acct company use'); fix that source.
 
 ## How this system works
 
@@ -185,6 +188,9 @@ def guide() -> None:
 @app.command()
 def init(
     company_name: str = typer.Option(None, "--company-name", help="Company legal name"),
+    company_code: Optional[str] = typer.Option(
+        None, "--company-code", help="Short company code for --company, e.g. co1 (default: from the name)"
+    ),
     jurisdiction: str = typer.Option(None, "--jurisdiction", help="Jurisdiction code (SG, KR, etc.)"),
     uen: str = typer.Option(None, "--uen", help="Company UEN (optional)"),
     admin_email: str = typer.Option(None, "--admin-email", help="Admin email (skips browser setup)"),
@@ -209,6 +215,7 @@ def init(
             "company_name": company_name,
             "jurisdiction": jurisdiction,
             "uen": uen or None,
+            **({"company_code": company_code} if company_code else {}),
         },
     )
     setup_url = resp["setup_url"]

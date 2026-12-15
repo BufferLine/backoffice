@@ -109,3 +109,59 @@ def test_changes_name_the_company_on_stderr(capsys):
         assert "[company: co1]" not in capsys.readouterr().err
         api_client._request("post", "/api/clients")
         assert "[company: co1]" in capsys.readouterr().err
+
+
+def test_use_refuses_an_inactive_company(runner):
+    inactive = [{**COMPANIES[0], "is_active": False}]
+    with patch("acct.commands.company.api_get", return_value=inactive):
+        result = runner.invoke(app, ["company", "use", "co1"])
+    assert result.exit_code == 1
+    assert "company" not in _saved()
+
+
+def test_a_stale_choice_says_where_it_came_from(capsys):
+    import httpx
+    import typer
+
+    config.save_default_company("co3")
+    resp = httpx.Response(403, json={"detail": "No access to company 'co3'"})
+    with pytest.raises(typer.Exit):
+        api_client._handle_error(resp)
+    err = capsys.readouterr().err
+    assert "profile 'default' default" in err and "acct company use --clear" in err
+
+    config.set_company("co1")
+    resp = httpx.Response(403, json={"detail": "No access to company 'co1'"})
+    with pytest.raises(typer.Exit):
+        api_client._handle_error(resp)
+    assert "came from --company" in capsys.readouterr().err
+
+
+def test_account_calls_do_not_claim_a_company(capsys):
+    config.set_company("co1")
+    api_client._announce_company("post", "/api/companies")
+    api_client._announce_company("post", "/api/auth/login")
+    assert "[company:" not in capsys.readouterr().err
+    api_client._announce_company("post", "/api/invoices")
+    assert "[company: co1]" in capsys.readouterr().err
+
+
+def test_create_warns_when_you_now_belong_to_several(runner):
+    created = {"code": "co5", "name": "Five", "roles": ["superadmin"], "is_active": True}
+    with patch("acct.commands.company.api_post", return_value=created), \
+         patch("acct.commands.company.api_get", return_value=[COMPANIES[0], created]):
+        result = runner.invoke(app, ["company", "create", "--code", "co5", "--name", "Five"])
+    assert result.exit_code == 0, result.output
+    assert "acct company use co1" in result.output
+
+
+def test_add_member_can_create_a_user(runner):
+    with patch("acct.commands.company.api_post", return_value={}) as post:
+        result = runner.invoke(
+            app, ["company", "add-member", "co1", "--email", "new@x.com", "--role", "accountant", "--name", "New"],
+            input="password123\n",
+        )
+    assert result.exit_code == 0, result.output
+    assert post.call_args.kwargs["json_data"] == {
+        "email": "new@x.com", "role": "accountant", "name": "New", "password": "password123",
+    }

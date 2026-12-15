@@ -50,8 +50,19 @@ def _validate_company(code: str) -> str:
 
 def current_company() -> Optional[str]:
     """The company requests act for, or None to let the server pick your only company."""
-    name = _active_company or os.environ.get("ACCT_COMPANY") or _load_credentials().get("company")
-    return _validate_company(name) if name else None
+    return company_choice()[0]
+
+
+def company_choice() -> tuple[Optional[str], Optional[str]]:
+    """(company code, where the choice came from), or (None, None) when nothing is chosen."""
+    for name, source in (
+        (_active_company, "--company"),
+        (os.environ.get("ACCT_COMPANY"), "ACCT_COMPANY"),
+        (_load_credentials().get("company"), f"profile '{current_profile()}' default (acct company use)"),
+    ):
+        if name:
+            return _validate_company(name), source
+    return None, None
 
 
 def save_default_company(code: Optional[str]) -> None:
