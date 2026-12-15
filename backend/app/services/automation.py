@@ -8,6 +8,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.business_date import today_local
 from app.models.expense import Expense
 from app.models.invoice import Invoice, RecurringInvoiceRule
 from app.models.payment import Payment
@@ -23,7 +24,7 @@ from app.services.task import create_action_todo, generate_instances_for_month, 
 
 async def run_daily(db: AsyncSession) -> AutomationResult:
     """Run daily checks and return a structured report."""
-    today = date.today()
+    today = today_local()
     items: list[dict] = []
 
     # 1. Overdue invoices (status=issued, due_date < today)
@@ -149,7 +150,7 @@ async def run_daily(db: AsyncSession) -> AutomationResult:
 
 async def run_weekly(db: AsyncSession) -> AutomationResult:
     """Run weekly checks and return a structured report."""
-    today = date.today()
+    today = today_local()
     week_start = today - timedelta(days=today.weekday())
     week_end = week_start + timedelta(days=6)
     items: list[dict] = []

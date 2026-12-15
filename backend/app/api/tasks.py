@@ -1,11 +1,11 @@
 import uuid
-from datetime import datetime, timezone
 from typing import Annotated, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AuthenticatedUser, require_permission
+from app.business_date import current_period
 from app.database import get_db
 from app.schemas.task import (
     TaskInstanceCreate,
@@ -101,7 +101,7 @@ async def get_todo_current(
     current_user: Annotated[AuthenticatedUser, Depends(require_permission("task:read"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> TodoSummary:
-    period = datetime.now(timezone.utc).strftime("%Y-%m")
+    period = current_period()
     await task_svc.generate_instances_for_month(db, period)
     return await task_svc.get_todo_summary(db, period)
 
@@ -124,7 +124,7 @@ async def get_upcoming(
     db: Annotated[AsyncSession, Depends(get_db)],
     days: int = 30,
 ) -> list[TaskInstanceResponse]:
-    period = datetime.now(timezone.utc).strftime("%Y-%m")
+    period = current_period()
     await task_svc.generate_instances_for_month(db, period)
     items = await task_svc.get_upcoming(db, days=days)
     return [TaskInstanceResponse.model_validate(i) for i in items]
@@ -155,7 +155,7 @@ async def generate_tasks(
             )
         created = await task_svc.generate_since(db, since)
     else:
-        period = datetime.now(timezone.utc).strftime("%Y-%m")
+        period = current_period()
         created = await task_svc.generate_instances_for_month(db, period)
     return {
         "generated": len(created),

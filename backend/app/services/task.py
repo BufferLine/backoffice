@@ -6,6 +6,7 @@ from typing import Optional
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.business_date import today_local
 from app.models.task import TaskInstance, TaskTemplate
 from app.schemas.task import (
     TaskInstanceCreate,
@@ -341,7 +342,7 @@ async def generate_instances_for_month(db: AsyncSession, month_str: str) -> list
         created.append(instance)
 
     # Mark overdue: pending/in_progress instances from past periods with passed due_date
-    today = date.today()
+    today = today_local()
     overdue_result = await db.execute(
         select(TaskInstance).where(
             TaskInstance.status.in_(["pending", "in_progress"]),
@@ -419,7 +420,7 @@ async def create_action_todo(
 
 
 async def get_upcoming(db: AsyncSession, days: int = 30) -> list[TaskInstance]:
-    today = date.today()
+    today = today_local()
     cutoff = date(today.year, today.month, today.day)
     from datetime import timedelta
     future = today + timedelta(days=days)

@@ -1,5 +1,5 @@
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Optional
 
@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.business_date import today_local
 from app.models.account import Account
 from app.models.journal import JournalEntry, JournalLine
 from app.schemas.journal import JournalEntryCreate, TrialBalanceResponse, TrialBalanceRow
@@ -23,7 +24,7 @@ async def create_journal_entry(
         source_type=data.source_type,
         source_id=data.source_id,
         is_confirmed=data.is_confirmed,
-        confirmed_at=datetime.now() if data.is_confirmed else None,
+        confirmed_at=datetime.now(timezone.utc) if data.is_confirmed else None,
         confirmed_by=created_by if data.is_confirmed else None,
         created_by=created_by,
     )
@@ -99,7 +100,7 @@ async def confirm_journal_entry(
     if entry.is_confirmed:
         return entry
     entry.is_confirmed = True
-    entry.confirmed_at = datetime.now()
+    entry.confirmed_at = datetime.now(timezone.utc)
     entry.confirmed_by = confirmed_by
     await db.flush()
     await db.refresh(entry)
@@ -130,7 +131,7 @@ async def get_trial_balance(
     confirmed_only: bool = True,
 ) -> TrialBalanceResponse:
     if as_of is None:
-        as_of = date.today()
+        as_of = today_local()
 
     query = (
         select(

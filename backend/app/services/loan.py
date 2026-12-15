@@ -8,6 +8,7 @@ from typing import Optional
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.business_date import today_local
 from app.models.company import CompanySettings
 from app.models.file import File
 from app.models.loan import Loan
@@ -409,7 +410,7 @@ async def generate_loan_statement_pdf(
         "repayments": repayments if repayments else None,
         "total_repaid": total_repaid,
         "outstanding": outstanding,
-        "statement_date": date.today(),
+        "statement_date": today_local(),
     }
 
     pdf_bytes = render_loan_statement_pdf(
@@ -495,7 +496,7 @@ async def generate_loan_discharge_pdf(
         "repayments": repayments if repayments else None,
         "total_repaid": total_repaid,
         "outstanding": Decimal("0"),
-        "discharge_date": date.today(),
+        "discharge_date": today_local(),
     }
 
     pdf_bytes = render_loan_discharge_pdf(

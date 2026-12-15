@@ -89,9 +89,9 @@ async def generate_pending(
     month: str = "",
 ) -> TransactionListResponse:
     if not month:
-        from datetime import date
-        today = date.today()
-        month = f"{today.year}-{today.month:02d}"
+        from app.business_date import current_period
+
+        month = current_period()
     try:
         txs = await commitment_svc.generate_pending_transactions(db, month, created_by=current_user.id)
     except ValueError as e:

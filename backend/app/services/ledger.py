@@ -17,14 +17,14 @@ Posting is opt-in: without a configured mapping, invoices issue exactly as befor
 import logging
 import uuid
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Optional
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.business_date import LOCAL_TZ, today_local  # noqa: F401  (re-exported)
 from app.config import settings
 from app.models.account import Account
 from app.models.company import CompanySettings
@@ -39,7 +39,7 @@ from app.services.journal import create_journal_entry
 logger = logging.getLogger(__name__)
 
 FUNCTIONAL_CURRENCY = "SGD"
-_LOCAL_TZ = ZoneInfo("Asia/Singapore")
+_LOCAL_TZ = LOCAL_TZ
 
 # Stablecoins are valued at the fiat they track. A USD invoice can be settled in USDC/USDT.
 STABLECOIN_PEGS: dict[str, str] = {"USDC": "USD", "USDT": "USD"}
@@ -68,9 +68,6 @@ def settles_in(payment_currency: str, invoice_currency: str) -> bool:
     """Whether a payment in ``payment_currency`` can settle an invoice in ``invoice_currency``."""
     return rate_currency(payment_currency) == rate_currency(invoice_currency)
 
-
-def today_local() -> date:
-    return datetime.now(_LOCAL_TZ).date()
 
 
 # --- Account mapping -------------------------------------------------------
