@@ -7,7 +7,7 @@ from acct.commands import account, transaction, commitment
 from acct.commands import payment_method
 from acct.commands import integration, loan
 from acct.commands import journal, report, fx, ledger
-from acct.commands import company
+from acct.commands import company, user
 from acct.api_client import api_post
 from acct import config
 from acct.config import save_credentials
@@ -72,6 +72,7 @@ app.add_typer(report.app, name="report")
 app.add_typer(fx.app, name="fx")
 app.add_typer(ledger.app, name="ledger")
 app.add_typer(company.app, name="company")
+app.add_typer(user.app, name="user")
 
 
 AGENT_GUIDE = """
@@ -89,15 +90,20 @@ One system can hold several companies of a group; every record belongs to one of
 
 - If you belong to ONE company, nothing to choose: every command acts for it.
 - If you belong to SEVERAL, each command must say which one: pass --company CODE
-  (acct --company co3 invoice list), or set a default with acct company use CODE.
+  right after acct, before the command (acct --company co3 invoice list), or set a
+  default with acct company use CODE.
+- An API token reaches only the companies in its filter (acct auth list-tokens). With
+  one, nothing to choose; with several, choose as above. Tokens cannot manage the group,
+  users of other companies or tokens: that needs acct login with a password.
   Changes print "[company: CODE]" on stderr: check it before you go on.
 - Never copy UUIDs (accounts, clients...) from one company into another: they are
   different books. Keep your notes per company.
 - Group administrators add companies at runtime: acct company create --code co9 --name "..."
   The creator joins it, so from then on their password login needs --company. API tokens
   keep working: each has a company filter (acct auth create-token --company CODE).
-- An error "No access to company 'X'" means the chosen code is stale: the message says
-  where it came from (--company, ACCT_COMPANY or 'acct company use'); fix that source.
+- An error "No access to company 'X'" means you (or your token) cannot act for X: the
+  code is stale, mistyped, outside your token's filter, or you are not a member. The
+  message says where the code came from (--company, ACCT_COMPANY or 'acct company use').
 
 ## How this system works
 
@@ -165,6 +171,7 @@ Over time you should need to ask less and less.
   Payments:     acct payment record|receive-crypto|list|link
   Ledger:       acct ledger show|set
   Companies:    acct company list|current|use|create|update|add-member
+  People:       acct user list|roles|invite|grant|revoke
   FX:           acct fx record|list|show
   Accounts:     acct account create|list|balance
 
@@ -241,12 +248,13 @@ def init(
         )
         # Auto-login with the returned token
         access_token = complete_resp.get("access_token", "")
-        save_credentials(access_token, api_url)
+        save_credentials(access_token, api_url, refresh_token=complete_resp.get("refresh_token"))
         print_success(f"Admin account created and logged in as {admin_email}")
     else:
         typer.echo(f"\nOpen this link in your browser to create your admin account:\n")
         typer.echo(f"  {setup_url}\n")
         typer.echo("This link expires in 1 hour and can only be used once.")
+        typer.echo(f"Then log in here: acct login --email <your email> --api-url {api_url}")
 
 
 @app.command()

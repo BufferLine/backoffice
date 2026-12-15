@@ -31,7 +31,8 @@ def list_companies() -> None:
 def current() -> None:
     """The company commands act for now (from --company, ACCT_COMPANY, 'company use', or your only one)."""
     code, source = config.company_choice()
-    typer.echo(f"Chosen: {code} (from {source})" if code else "Chosen: none (the server uses your only company)", err=True)
+    typer.echo(f"Chosen: {code} (from {source})" if code else
+               "Chosen: none (fine if you, or your API token, have only one company)", err=True)
     print_json(api_get("/api/companies/current"))
 
 
@@ -51,7 +52,8 @@ def use(
     code = code.strip().lower()
     match = next((c for c in _companies() if c["code"] == code), None)
     if match is None or not match["roles"]:
-        print_error(f"You are not a member of company '{code}'. See: acct company list")
+        print_error(f"You cannot act for company '{code}' (not a member, or outside your API token's "
+                    "companies). See: acct company list")
         raise typer.Exit(1)
     if not match["is_active"]:
         print_error(f"Company '{code}' is inactive: nobody can act for it")
@@ -96,15 +98,22 @@ def create(
 def update(
     code: str = typer.Argument(..., help="Company code"),
     name: Optional[str] = typer.Option(None, "--name"),
+    new_code: Optional[str] = typer.Option(None, "--code", help="New code (memberships and API tokens keep working)"),
     active: Optional[bool] = typer.Option(None, "--active/--inactive", help="Deactivate: no one can act for it"),
 ) -> None:
-    """Rename, deactivate or reactivate a company (group administrators)."""
-    body = {k: v for k, v in {"name": name, "is_active": active}.items() if v is not None}
+    """Rename, change the code of, deactivate or reactivate a company (group administrators)."""
+    body = {k: v for k, v in {"name": name, "code": new_code, "is_active": active}.items() if v is not None}
     if not body:
-        print_error("Nothing to change: pass --name or --active/--inactive")
+        print_error("Nothing to change: pass --name, --code or --active/--inactive")
         raise typer.Exit(2)
     data = api_patch(f"/api/companies/{code}", body)
     print_success(f"Company {data['code']}: {data['name']} (active: {data['is_active']})")
+    if new_code and data["code"] != code:
+        if config.company_choice() == (code, f"profile '{config.current_profile()}' default (acct company use)"):
+            config.save_default_company(data["code"])
+            typer.echo(f"This profile's default company is now {data['code']}.")
+        typer.echo(f"Anything else naming '{code}' (ACCT_COMPANY, scripts, other profiles, "
+                   "INTEGRATIONS_COMPANY) must use the new code.", err=True)
 
 
 @app.command("add-member")

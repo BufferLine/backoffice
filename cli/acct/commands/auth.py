@@ -87,7 +87,7 @@ def logout() -> None:
 @app.command()
 def whoami() -> None:
     """Show current user info."""
-    company = config.current_company() or "(your only company)"
+    company = config.current_company() or "(none chosen)"
     typer.echo(f"Profile: {config.current_profile()} · Server: {get_api_url()} · Company: {company}", err=True)
     data = api_get("/api/auth/me")
     print_json(data)

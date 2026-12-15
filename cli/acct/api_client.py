@@ -179,7 +179,8 @@ def _company_hint(status: int, detail: str) -> str | None:
             "--company": "pass another --company",
             "ACCT_COMPANY": "unset ACCT_COMPANY or change it",
         }.get(source, "run 'acct company use --clear' or 'acct company use CODE'")
-        return f"'{code}' came from {source}. See your companies with 'acct company list'; to fix, {fix}."
+        return (f"'{code}' came from {source}. See your companies with 'acct company list'; to fix, {fix}. "
+                "(Group administrators add themselves with: acct company add-member CODE --email <you> --role superadmin)")
     if status == 400 and not code and "several companies" in detail:
         return "Pass --company CODE, or choose a default once: acct company use CODE"
     return None

@@ -184,3 +184,13 @@ def test_create_token_names_its_companies(runner):
     with patch("acct.commands.auth.api_post", return_value={**created, "companies": ["co3"]}) as post:
         runner.invoke(app, ["--company", "co3", "auth", "create-token", "--name", "agent"])
     assert post.call_args.kwargs["json_data"] == {"name": "agent", "companies": ["co3"]}
+
+
+def test_code_change_moves_the_profile_default(runner):
+    config.save_default_company("co1")
+    with patch("acct.commands.company.api_patch",
+               return_value={"code": "alpha", "name": "Alpha", "is_active": True}) as patch_:
+        result = runner.invoke(app, ["company", "update", "co1", "--code", "alpha"])
+    assert result.exit_code == 0, result.output
+    assert patch_.call_args.args[1] == {"code": "alpha"}
+    assert config.current_company() == "alpha"
