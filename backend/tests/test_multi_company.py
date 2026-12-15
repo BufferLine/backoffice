@@ -498,3 +498,20 @@ async def test_company_admin_cannot_remove_a_group_admin(client: AsyncClient):
     assert resp.status_code == 403
     me = (await client.get("/api/auth/me", headers=ctx["group"])).json()
     assert ctx["a"] in {c["code"] for c in me["companies"]}
+
+
+@pytest.mark.asyncio
+async def test_startup_check_finds_a_table_without_isolation():
+    """After a restore without the tenant role, the policies are gone: the app must refuse to start."""
+    from app.database import Base
+    from app.tenancy import missing_isolation, tenant_table_names
+    from tests.conftest import test_engine
+
+    tables = tenant_table_names(Base.metadata)
+    async with test_engine.connect() as conn:
+        assert await missing_isolation(conn, tables) == []
+        await conn.execute(text('DROP POLICY company_isolation ON "clients"'))
+        try:
+            assert await missing_isolation(conn, tables) == ["clients"]
+        finally:
+            await conn.rollback()

@@ -99,6 +99,22 @@ async def set_company_context(db: AsyncSession, company_id: uuid.UUID | None) ->
 # --- Schema: role, policies, composite keys -------------------------------------------
 
 
+async def missing_isolation(db, tenant_tables: Iterable[str]) -> list[str]:
+    """Company tables without their isolation policy, or ["role <name>"] if the role is gone.
+
+    Empty when every company table is protected. A restore onto a server without the
+    tenant role drops the policies and grants silently; the app must not run like that.
+    ``db``: an AsyncConnection (an ORM session would first SET ROLE to the missing role).
+    """
+    if not (await db.execute(text("SELECT 1 FROM pg_roles WHERE rolname = :r"), {"r": TENANT_ROLE})).first():
+        return [f"role {TENANT_ROLE}"]
+    rows = await db.execute(text(
+        "SELECT tablename FROM pg_policies WHERE schemaname = 'public' AND policyname = 'company_isolation'"
+    ))
+    protected = {r[0] for r in rows}
+    return sorted(set(tenant_tables) - protected)
+
+
 def tenant_table_names(metadata) -> list[str]:
     return sorted(
         name for name, table in metadata.tables.items()

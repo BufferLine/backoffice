@@ -67,11 +67,29 @@ async def _seed_company_tasks() -> None:
             await session.commit()
 
 
+async def _check_isolation() -> None:
+    """Refuse to start if a company table lost its row level security (e.g. after a restore)."""
+    from app.database import Base
+    from app.tenancy import missing_isolation, tenant_table_names
+
+    from app.database import engine
+
+    async with engine.connect() as conn:  # not a session: that would SET ROLE first
+        missing = await missing_isolation(conn, tenant_table_names(Base.metadata))
+    if missing:
+        raise RuntimeError(
+            "Company isolation is missing for: " + ", ".join(missing[:8])
+            + ("..." if len(missing) > 8 else "")
+            + ". Run `alembic -x resecure=1 upgrade head` (see docs/multi-company.md#restoring-a-backup)."
+        )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup: seed currencies; seed permissions/roles only if users exist (post-onboarding)
     from sqlalchemy import select, func
     from app.models.user import User
+    await _check_isolation()
     async with AsyncSessionLocal() as session:
         try:
             await _seed_currencies(session)

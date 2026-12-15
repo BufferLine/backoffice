@@ -62,9 +62,12 @@ def do_run_migrations(connection):
         # Only after a run that changed the schema: not on `alembic current`, `check`, etc.
         on_version_apply=lambda **kw: applied.append(True),
     )
+    # `alembic -x resecure=1 upgrade head` re-applies isolation even when nothing is pending,
+    # e.g. after restoring a dump onto a server where the tenant role did not exist yet.
+    resecure = context.get_x_argument(as_dictionary=True).get("resecure") in ("1", "true", "yes")
     with context.begin_transaction():
         context.run_migrations()
-        if applied:
+        if applied or resecure:
             _secure_tenant_tables(connection)
 
 

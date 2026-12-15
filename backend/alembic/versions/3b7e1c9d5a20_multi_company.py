@@ -81,6 +81,8 @@ MISSING_FKS = [
 
 def upgrade() -> None:
     conn = op.get_bind()
+    # Fail instead of queueing every request behind a lock held by a still-running server.
+    conn.execute(text("SET LOCAL lock_timeout = '30s'"))
 
     op.create_table(
         "companies",
