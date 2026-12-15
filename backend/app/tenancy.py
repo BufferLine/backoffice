@@ -141,11 +141,15 @@ def apply_tenant_security(conn: Connection, tenant_tables: Iterable[str], global
         END
         $$;
     """)
-    is_member = conn.execute(
-        text("SELECT pg_has_role(current_user, :role, 'MEMBER')"), {"role": TENANT_ROLE}
+    # The app must be able to SET ROLE to it. On Postgres 16+ a non-superuser with
+    # CREATEROLE who creates a role gets only ADMIN OPTION on it (no SET), so check
+    # and grant the SET option itself there.
+    pg16 = conn.execute(text("SELECT current_setting('server_version_num')::int >= 160000")).scalar()
+    can_set = conn.execute(
+        text(f"SELECT pg_has_role(current_user, :role, '{'SET' if pg16 else 'MEMBER'}')"), {"role": TENANT_ROLE}
     ).scalar()
-    if not is_member:
-        conn.exec_driver_sql(f"GRANT {TENANT_ROLE} TO CURRENT_USER")
+    if not can_set:
+        conn.exec_driver_sql(f"GRANT {TENANT_ROLE} TO CURRENT_USER" + (" WITH SET TRUE" if pg16 else ""))
 
     conn.exec_driver_sql(f"GRANT USAGE ON SCHEMA public TO {TENANT_ROLE}")
     conn.exec_driver_sql(f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {TENANT_ROLE}")
