@@ -3,7 +3,7 @@
 ## Overview
 
 > Several companies: the provider credentials in settings belong to one company
-> (`INTEGRATIONS_COMPANY`, or the only company). See [multi-company.md](multi-company.md#integrations).
+> (`INTEGRATIONS_COMPANY`, or else the first company created). See [multi-company.md](multi-company.md#integrations).
 
 Modular integration architecture where each external service is a **provider plugin** implementing capability-based interfaces. The framework handles auth, webhooks, background sync, and credential management.
 

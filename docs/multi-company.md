@@ -39,13 +39,31 @@ acct company use co3                    # default for this profile (acct company
 acct company create --code co9 --name "Foundation Nine Ltd" --uen 2026123A   # group admin
 acct company update co9 --inactive     # no one can act for it; --active to reopen
 acct company add-member co9 --email cfo@example.com --role accountant         # group admin
+acct company add-member co9 --email new@example.com --role accountant --name "New Hire"  # creates the user
 ```
 
-Inside a company, its admins manage members with `/api/users`: `POST /api/users/invite`
-creates a user, or adds an existing user of the group when `role_id` is given;
-`/api/users` lists only this company's members. Deactivating a user who also works for
-other companies needs a group administrator (it locks them out everywhere); otherwise
-remove their roles in this company.
+Creating a company makes you its superadmin, so you then belong to several companies:
+commands without `--company` stop working for your login and every API token of yours
+(`acct company create` says so). Run `acct company use <your usual company>` to keep the
+old behaviour.
+
+Inside a company, its admins manage members with `/api/users`, and only that company's:
+
+- `POST /api/users/invite` creates a new user (then `POST /api/users/{id}/roles` gives
+  them a role here). An email already used anywhere in the group gets the same 409
+  whether or not it is in this company, so other companies' staff cannot be enumerated.
+- Bringing an existing user of the group into another company is for group
+  administrators (`acct company add-member`, or invite with `role_id`).
+- A user's account (name, active) is shared by every company they work for: changing it
+  for someone who also works elsewhere, or for a group administrator, needs a group
+  administrator. To take someone out of one company, remove their roles there.
+
+### API tokens
+
+An API token acts as its user, for whichever of that user's companies the request names
+(`X-Company`), like their password would. It is not tied to one company: give an agent a
+token of a user who belongs only to the companies the agent should work on. Tokens bound to
+one company are a planned follow-up.
 
 ## Isolation: how one company's data stays out of another
 
@@ -65,11 +83,15 @@ Enforced by Postgres, not only by the API code (`backend/app/tenancy.py`):
    company.
 5. Composite foreign keys `(company_id, x_id) -> parent(company_id, id)` stop a row of one
    company from pointing at a row of another (FK checks do not go through RLS).
-6. Unique business keys are per company: invoice numbers, idempotency keys, payment
+6. Unique business keys are per company: invoice and payslip numbers, idempotency keys, payment
    reference numbers and tx hashes, bank statement row ids, integration event ids, export
    pack versions. The same on-chain transfer can be recorded by both companies it moves
    between.
-7. Shared tables are listed in `GLOBAL_TABLES` (users, roles, permissions, memberships,
+7. After every `alembic upgrade`, `alembic/env.py` re-applies all of this to every table
+   with a `company_id` column, so a new company table is protected even if its migration
+   forgets. `tests/test_migrated_schema.py` checks the migrated schema (not `create_all`)
+   for policies and for business keys that are not per company.
+8. Shared tables are listed in `GLOBAL_TABLES` (users, roles, permissions, memberships,
    currencies, companies, tokens). A test fails if a new table is neither company-scoped nor
    listed there.
 
@@ -92,10 +114,11 @@ GRANT backoffice_tenant TO <app_user>;
 ## Integrations
 
 Provider credentials (`AIRWALLEX_*`, `ASPIRE_*`, `COINBASE_*`, ...) are one set per server.
-They belong to the company named by `INTEGRATIONS_COMPANY` (a code); unset, to the only
-company when there is exactly one. With several companies and no code, syncs, webhooks,
-connection tests and payment links are off, so one company's bank feed can never land in
-another company's books. Other companies see their providers as not configured.
+They belong to the company named by `INTEGRATIONS_COMPANY` (a code); unset, to the first
+company created (on an upgraded system, the original one). They never move to another
+company: adding companies leaves them where they are, and if their company is deactivated,
+syncs, webhooks, connection tests and payment links stop rather than land in another
+company's books. Other companies see their providers as not configured.
 Per-company credentials are a planned follow-up. Live FX quotes (market rates, no company
 data) are still fetched with the server's Airwallex credentials for any company.
 
@@ -112,9 +135,8 @@ data) are still fetched with the server's Airwallex credentials for any company.
 - adds the policies, composite keys and per-company unique keys.
 
 Nothing changes for its users: they belong to one company, so no command needs
-`--company`. Set `INTEGRATIONS_COMPANY` to that code before adding a second company if
-the server has integration credentials. Back up the database first; the downgrade works
-only while there is one company.
+`--company`, and its integrations keep working when companies are added. Back up the
+database first; the downgrade works only while there is one company.
 
 ### The per-entity deployments (one backend + database per entity)
 
@@ -122,11 +144,11 @@ Those instances are not migrated: redeploy one system and recreate the entities 
 
 1. Deploy one backend (one systemd unit, one socket, one `tailscale serve` port) with a
    new, empty database and run `alembic upgrade head`.
-2. `acct init --company-name "<first entity>"` (or `POST /api/setup/init` with
-   `company_code`), then create the admin account.
+2. `acct init --company-name "<first entity>" --company-code co1`, then create the admin
+   account. Codes cannot be changed later, so pick short ones.
 3. For each further entity: `acct company create --code coN --name "..." --uen ...`.
-4. Add the finance staff: `acct company add-member coN --email ... --role accountant`, only
-   for the entities each person may see.
+4. Add the finance staff: `acct company add-member coN --email ... --role accountant
+   --name "..."` (creates them the first time), only for the entities each person may see.
 5. Re-enter each entity's settings, accounts and opening balances with
    `acct --company coN ...`; import bank statements per company.
 6. Point the CLI at the one server: one profile, `acct login --api-url ...`, then

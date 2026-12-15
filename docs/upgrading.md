@@ -9,9 +9,9 @@ record type. A system with one company and its users see no difference.
 
 Run `alembic upgrade head`: the existing data becomes the group's first company, and
 superadmins become group administrators. The database user running the migration needs
-`CREATEROLE` (see [multi-company.md](multi-company.md#database-role)). If the server has
-integration credentials, set `INTEGRATIONS_COMPANY` to the first company's code before you
-add a second company. Full details, and how to replace one-deployment-per-entity setups:
+`CREATEROLE` (see [multi-company.md](multi-company.md#database-role)). Integration
+credentials stay with the first company unless `INTEGRATIONS_COMPANY` names another. Full
+details, and how to replace one-deployment-per-entity setups:
 [multi-company.md](multi-company.md#upgrading).
 
 ## v0.2.0 — Payment Allocations & Loans

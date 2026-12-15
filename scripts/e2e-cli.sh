@@ -780,7 +780,7 @@ fi  # LOAN_ID guard
 echo ""
 echo "[Companies]"
 
-FIRST=$(acct_run company current | extract_field code)
+FIRST=$(acct company current 2>/dev/null | extract_field code)
 if [ -n "$FIRST" ]; then
   pass "acct company current (single company, nothing chosen)"
 else
@@ -817,7 +817,7 @@ else
 fi
 
 acct_run company use "$SECOND" >/dev/null
-OUTPUT=$(acct_run company current | extract_field code)
+OUTPUT=$(acct company current 2>/dev/null | extract_field code)
 if [ "$OUTPUT" = "$SECOND" ]; then
   pass "acct company use sets the default"
 else
