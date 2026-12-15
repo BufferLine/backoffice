@@ -10,7 +10,8 @@ token); `POST /api/users/invite` needs `role_id` unless the caller is a group ad
 and adds only new users (existing accounts are added by a group administrator). Day-to-day
 work in a system with one company is unchanged: nobody has to choose a company.
 
-Run `alembic upgrade head`: the existing data becomes the group's first company, and
+Stop the server and back up the database, then run `alembic upgrade head` and start the
+new version (`scripts/update.sh` does the stop, migrate, start). The existing data becomes the group's first company, and
 superadmins become group administrators. The database user running the migration needs
 `CREATEROLE` (see [multi-company.md](multi-company.md#database-role)). Integration
 credentials stay with the first company unless `INTEGRATIONS_COMPANY` names another. Full

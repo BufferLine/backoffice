@@ -141,6 +141,24 @@ GRANT backoffice_tenant TO <app_user>;                 -- Postgres 15 and older
 GRANT backoffice_tenant TO <app_user> WITH SET TRUE;   -- Postgres 16+
 ```
 
+The role is cluster-wide. If several backoffice databases share one Postgres cluster, any
+database user holding the role can use it in all of them, so keep other users out of each
+database: `REVOKE CONNECT ON DATABASE <db> FROM PUBLIC;` and grant `CONNECT` to its own
+app user only.
+
+### Restoring a backup
+
+A dump holds the policies and grants but not the role, which is cluster-wide. Restored onto
+a server where `backoffice_tenant` does not exist yet, they are dropped (with "role does
+not exist" errors that `pg_restore` reports and then ignores), and the app refuses to start:
+"Company isolation is missing for: ...". So:
+
+1. Create the role first (the SQL above, or `pg_dumpall --roles-only` from the old server),
+   then restore with `pg_restore --exit-on-error`.
+2. If a restore already went through without it: create the role, then re-apply isolation
+   with `alembic -x resecure=1 upgrade head` (it also runs after every alembic run that
+   applies a migration). The app checks at startup that every company table has its policy.
+
 ## Integrations
 
 Provider credentials (`AIRWALLEX_*`, `ASPIRE_*`, `COINBASE_*`, ...) are one set per server.
@@ -155,6 +173,10 @@ data) are still fetched with the server's Airwallex credentials for any company.
 ## Upgrading
 
 ### An existing single-company system
+
+Stop the server, back up the database, then upgrade (`scripts/update.sh` stops the service
+before migrating): a running server holds locks the migration needs (it gives up after 30s
+rather than queue every request), and old code cannot write to the migrated schema.
 
 `alembic upgrade head` (or `scripts/update.sh`) turns it into a group with one company:
 
