@@ -15,11 +15,15 @@ export async function apiFetch<T>(
 ): Promise<T> {
   const token =
     typeof window !== "undefined" ? localStorage.getItem("access_token") : null;
+  // Only set for users of several companies; one company needs no choice.
+  const company =
+    typeof window !== "undefined" ? localStorage.getItem("company") : null;
 
   const isFormData = options?.body instanceof FormData;
 
   const headers: Record<string, string> = {
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(company ? { "X-Company": company } : {}),
     ...(!isFormData ? { "Content-Type": "application/json" } : {}),
     ...(options?.headers as Record<string, string>),
   };
