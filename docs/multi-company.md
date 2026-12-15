@@ -38,7 +38,8 @@ acct --company co3 invoice list         # one command (--company goes right afte
 acct company use co3                    # default for this profile (acct company use --clear)
 acct company create --code co9 --name "Foundation Nine Ltd" --uen 2026123A   # group admin
 acct company update co9 --inactive     # no one can act for it; --active to reopen
-acct company update bufferline-pte-ltd --code co1   # change the code (memberships and tokens keep working)
+acct company update bufferline-pte-ltd --code co1   # change the code (memberships and tokens keep working;
+                                                    # profiles, ACCT_COMPANY and scripts naming the old code need the new one)
 acct company add-member co9 --email cfo@example.com --role accountant         # group admin
 acct company add-member co9 --email new@example.com --role accountant --name "New Hire"  # creates the user
 ```

@@ -115,7 +115,8 @@ def create_token(
     print_success(f"API token created: {resp['name']} (companies: {', '.join(resp['companies'])})")
     typer.echo(f"\nToken: {resp['token']}")
     typer.echo("\nSave this token — it won't be shown again.")
-    typer.echo(f"Login with: acct login --token <token> --api-url {get_api_url()}")
+    typer.echo(f"Log in with it in the agent's own profile (keeps yours): "
+               f"acct --profile <agent> login --token <token> --api-url {get_api_url()}")
 
 
 @app.command("list-tokens")

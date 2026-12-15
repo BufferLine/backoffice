@@ -211,3 +211,10 @@ def test_login_keeps_the_profile_default_when_a_stale_code_comes_from_elsewhere(
     with patch("acct.commands.auth.api_get", return_value={"companies": [{"code": "co1", "name": "Alpha"}]}):
         auth._company_hint()
     assert "company" not in _saved()
+
+
+def test_acct_company_env_is_named_as_its_source(runner, monkeypatch):
+    monkeypatch.setenv("ACCT_COMPANY", "co3")
+    with patch("acct.commands.company.api_get", return_value={"companies": []}):
+        runner.invoke(app, ["company", "current"])
+    assert config.company_choice() == ("co3", "ACCT_COMPANY")

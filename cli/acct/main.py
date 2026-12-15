@@ -28,9 +28,9 @@ def _select_profile(
         help="Credentials profile, e.g. 'local' for a dev server. Default: the 'default' profile.",
     ),
     company_code: Optional[str] = typer.Option(
-        None, "--company", envvar="ACCT_COMPANY",
+        None, "--company",
         help="Company (legal entity) code to act for. Only needed when you belong to several; "
-             "default: the profile's 'acct company use' choice.",
+             "default: ACCT_COMPANY, else the profile's 'acct company use' choice.",
     ),
 ) -> None:
     try:
