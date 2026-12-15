@@ -23,6 +23,7 @@ from app.api import accounts, transactions, recurring_commitments
 from app.api import payment_methods
 from app.api import integrations as integrations_router
 from app.api import journal, fx_conversion, ledger
+from app.api import feedback as feedback_router
 from app.api.payroll import employees_router
 from app.database import AsyncSessionLocal
 from app.services.auth import seed_permissions, seed_roles
@@ -168,6 +169,7 @@ app.include_router(loans.router, prefix="/api/loans", tags=["loans"])
 app.include_router(journal.router, prefix="/api/journal-entries", tags=["journal"])
 app.include_router(fx_conversion.router, prefix="/api/fx-conversions", tags=["fx-conversion"])
 app.include_router(ledger.router, prefix="/api/ledger", tags=["ledger"])
+app.include_router(feedback_router.router, prefix="/api/feedback", tags=["feedback"])
 
 
 @app.get("/health")

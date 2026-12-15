@@ -775,6 +775,33 @@ fi
 fi  # LOAN_ID guard
 
 # -------------------------------------------------------------------------
+# Feedback — the E2E server has no feedback inbox configured, so nothing may leave it
+# -------------------------------------------------------------------------
+echo ""
+echo "[Feedback]"
+
+OUTPUT=$(acct_run feedback status)
+if echo "$OUTPUT" | grep -q "nothing can be sent"; then
+  pass "acct feedback status (not configured)"
+else
+  fail "acct feedback status" "$OUTPUT"
+fi
+
+OUTPUT=$(acct_run feedback send "e2e: confusing help text" --category idea --dry-run)
+if echo "$OUTPUT" | grep -q "Dry run: nothing was sent"; then
+  pass "acct feedback send --dry-run"
+else
+  fail "acct feedback send --dry-run" "$OUTPUT"
+fi
+
+OUTPUT=$(acct_run feedback send "e2e: should not leave" --yes)
+if echo "$OUTPUT" | tr -s '\n ' ' ' | grep -q "Nothing was sent"; then
+  pass "acct feedback send refuses without an upstream"
+else
+  fail "acct feedback send without upstream" "$OUTPUT"
+fi
+
+# -------------------------------------------------------------------------
 # Companies (last: after this the admin belongs to two)
 # -------------------------------------------------------------------------
 echo ""

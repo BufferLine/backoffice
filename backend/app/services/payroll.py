@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.business_date import today_local
 from app.jurisdiction import get_jurisdiction
 from app.models.company import CompanySettings
 from app.models.file import File
@@ -360,7 +361,7 @@ async def finalize_payroll(
         title=f"Send payslip to {run.employee.name}",
         description=f"Payslip for {run.month.strftime('%B %Y')} is ready",
         category="payroll",
-        due_date=date.today(),
+        due_date=today_local(),
         period=run.month.strftime("%Y-%m"),
         created_by=user_id,
     )
