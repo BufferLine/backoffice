@@ -26,6 +26,16 @@ user_roles = Table(
     Column("company_id", UUID(as_uuid=True), ForeignKey("companies.id", ondelete="CASCADE"), primary_key=True),
 )
 
+# An API token's company filter: the only companies it may act for (always at least one).
+# Together with the user's memberships at request time: a token reaches a company only
+# while its user still belongs to it. Global, like api_tokens: read before any company.
+api_token_companies = Table(
+    "api_token_companies",
+    Base.metadata,
+    Column("token_id", UUID(as_uuid=True), ForeignKey("api_tokens.id", ondelete="CASCADE"), primary_key=True),
+    Column("company_id", UUID(as_uuid=True), ForeignKey("companies.id", ondelete="CASCADE"), primary_key=True),
+)
+
 
 class User(Base):
     __tablename__ = "users"

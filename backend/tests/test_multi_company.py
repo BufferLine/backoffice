@@ -17,7 +17,7 @@ from app.models.company import Company
 from app.models.invoice import Invoice
 from app.models.user import Permission, Role, User
 from app.services.auth import create_access_token, hash_password
-from app.services.company import grant_role
+from app.services.company import grant_role, revoke_role
 from app.tenancy import GLOBAL_TABLES, set_company_context, tenant_table_names
 from tests.conftest import ApiSessionLocal, TEST_COMPANY_CODE
 
@@ -261,6 +261,64 @@ async def test_company_admins_cannot_reach_other_companies_users(client: AsyncCl
         await grant_role(s, g2, viewer, uuid.UUID(ctx[f"{ctx['b']}_id"]))
         await s.commit()
     assert (await client.patch(f"/api/users/{g2}", json={"is_active": False}, headers=hb)).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_api_tokens_carry_a_company_filter(client: AsyncClient):
+    """A user issues tokens; each token reaches only the companies in its filter."""
+    group, a, b = ctx["group"], ctx["a"], ctx["b"]
+
+    async def new_token(companies, headers=group):
+        body = {"name": f"t-{uuid.uuid4().hex[:4]}"}
+        if companies is not None:
+            body["companies"] = companies
+        return await client.post("/api/auth/api-tokens", json=body, headers=headers)
+
+    # Several companies: the filter must be named; only your own companies qualify.
+    resp = await new_token(None)
+    assert resp.status_code == 400 and a in resp.json()["detail"]
+    assert (await new_token([TEST_COMPANY_CODE])).status_code == 403  # not a member there
+    resp = await new_token([a])
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["companies"] == [a]
+    only_a = {"Authorization": f"Bearer {resp.json()['token']}"}
+    listed = (await client.get("/api/auth/api-tokens", headers=group)).json()
+    assert next(t for t in listed if t["id"] == resp.json()["id"])["companies"] == [a]
+
+    # Filter of one: no X-Company needed although the user belongs to A and B. Never B.
+    resp = await client.get("/api/clients", headers=only_a)
+    assert resp.status_code == 200, resp.text
+    assert ctx["client_a"] in {c["id"] for c in resp.json()}
+    resp = await client.get("/api/clients", headers={**only_a, "X-Company": b})
+    assert resp.status_code == 403
+    me = (await client.get("/api/auth/me", headers=only_a)).json()
+    assert me["company"]["code"] == a and [c["code"] for c in me["companies"]] == [a]
+    assert [c["code"] for c in (await client.get("/api/companies", headers=only_a)).json()] == [a]
+    # A token cannot issue a wider token.
+    assert (await new_token([a, b], headers=only_a)).status_code == 403
+    # Managing the group needs a password login.
+    resp = await client.post("/api/companies", json={"code": "via-token", "name": "No"}, headers=only_a)
+    assert resp.status_code == 403 and "log in" in resp.json()["detail"]
+
+    # Filter of two: choose per request, as the user would.
+    resp = await new_token([a, b])
+    both = {"Authorization": f"Bearer {resp.json()['token']}"}
+    assert sorted(resp.json()["companies"]) == sorted([a, b])
+    assert (await client.get("/api/clients", headers=both)).status_code == 400
+    assert (await client.get("/api/clients", headers={**both, "X-Company": b})).status_code == 200
+
+    # The filter never outlives membership: removing the user's role in A stops it at once.
+    async with ApiSessionLocal() as s:
+        super_id = (await s.execute(select(Role.id).where(Role.name == "superadmin"))).scalar_one()
+        await revoke_role(s, ctx["gid"], super_id, uuid.UUID(ctx[f"{a}_id"]))
+        await s.commit()
+    try:
+        assert (await client.get("/api/clients", headers=only_a)).status_code == 403
+        assert (await client.get("/api/clients", headers=both)).status_code == 200  # B only now
+    finally:
+        async with ApiSessionLocal() as s:
+            await grant_role(s, ctx["gid"], super_id, uuid.UUID(ctx[f"{a}_id"]))
+            await s.commit()
 
 
 @pytest.mark.asyncio

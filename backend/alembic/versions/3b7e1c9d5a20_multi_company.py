@@ -36,7 +36,7 @@ TENANT_TABLES = [
     "recurring_invoice_rules", "task_instances", "task_templates", "transactions",
 ]
 GLOBAL_TABLES = [
-    "api_tokens", "companies", "currencies", "permissions", "role_permissions", "roles",
+    "api_token_companies", "api_tokens", "companies", "currencies", "permissions", "role_permissions", "roles",
     "setup_tokens", "user_roles", "users",
 ]
 
@@ -123,6 +123,20 @@ def upgrade() -> None:
     op.drop_constraint("user_roles_pkey", "user_roles", type_="primary")
     op.create_primary_key("user_roles_pkey", "user_roles", ["user_id", "role_id", "company_id"])
 
+    # Each API token gets a company filter; existing tokens keep the one company they reached.
+    op.create_table(
+        "api_token_companies",
+        sa.Column("token_id", postgresql.UUID(as_uuid=True),
+                  sa.ForeignKey("api_tokens.id", ondelete="CASCADE"), primary_key=True),
+        sa.Column("company_id", postgresql.UUID(as_uuid=True),
+                  sa.ForeignKey("companies.id", ondelete="CASCADE"), primary_key=True),
+    )
+    if company_id is not None:
+        conn.execute(
+            text("INSERT INTO api_token_companies (token_id, company_id) SELECT id, :c FROM api_tokens"),
+            {"c": company_id},
+        )
+
     op.add_column(
         "users", sa.Column("is_group_admin", sa.Boolean(), nullable=False, server_default=sa.false())
     )
@@ -166,6 +180,7 @@ def downgrade() -> None:
         op.execute(f'DROP POLICY IF EXISTS tenant_shared ON "{table}"')
 
     op.drop_column("users", "is_group_admin")
+    op.drop_table("api_token_companies")
     op.drop_constraint("user_roles_pkey", "user_roles", type_="primary")
     op.drop_constraint("fk_user_roles_company_id", "user_roles", type_="foreignkey")
     op.drop_column("user_roles", "company_id")

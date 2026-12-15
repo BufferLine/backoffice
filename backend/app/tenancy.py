@@ -39,6 +39,7 @@ _INFO_KEY = "company_id"
 # Shared by every company. Nothing here may hold a company's financial data.
 GLOBAL_TABLES = frozenset({
     "alembic_version",
+    "api_token_companies",
     "api_tokens",
     "companies",
     "currencies",

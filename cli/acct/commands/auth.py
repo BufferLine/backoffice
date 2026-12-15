@@ -96,10 +96,19 @@ def whoami() -> None:
 @app.command("create-token")
 def create_token(
     name: str = typer.Option(..., help="Token name"),
+    companies: list[str] = typer.Option(
+        None, "--company",
+        help="Company the token may act for; repeat for several. Default: your only company "
+             "(or the one chosen with acct --company / acct company use).",
+    ),
 ) -> None:
-    """Create an API token for CLI or automation use."""
-    resp = api_post("/api/auth/api-tokens", json_data={"name": name})
-    print_success(f"API token created: {resp['name']}")
+    """Create an API token for CLI or automation use, limited to the companies you name."""
+    body: dict = {"name": name}
+    chosen = list(companies or []) or ([config.current_company()] if config.current_company() else [])
+    if chosen:
+        body["companies"] = chosen
+    resp = api_post("/api/auth/api-tokens", json_data=body)
+    print_success(f"API token created: {resp['name']} (companies: {', '.join(resp['companies'])})")
     typer.echo(f"\nToken: {resp['token']}")
     typer.echo("\nSave this token — it won't be shown again.")
     typer.echo(f"Login with: acct login --token <token> --api-url {get_api_url()}")
@@ -112,9 +121,10 @@ def list_tokens() -> None:
     if not data:
         typer.echo("No API tokens found.")
         return
-    columns = ["ID", "Name", "Last Used", "Expires", "Created"]
+    columns = ["ID", "Name", "Companies", "Last Used", "Expires", "Created"]
     rows = [
-        [t["id"], t["name"], t.get("last_used_at") or "-", t.get("expires_at") or "never", t["created_at"]]
+        [t["id"], t["name"], ", ".join(t.get("companies") or []), t.get("last_used_at") or "-",
+         t.get("expires_at") or "never", t["created_at"]]
         for t in data
     ]
     print_table("API Tokens", columns, rows)

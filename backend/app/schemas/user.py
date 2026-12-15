@@ -98,11 +98,15 @@ class RefreshRequest(BaseModel):
 class ApiTokenCreate(BaseModel):
     name: str
     expires_at: datetime | None = None
+    # Company filter: codes (or ids) of your companies this token may act for. Omitted:
+    # your only company (with several, name them).
+    companies: list[str] | None = None
 
 
 class ApiTokenResponse(BaseModel):
     id: uuid.UUID
     name: str
+    companies: list[str]  # the token's company filter (codes)
     last_used_at: datetime | None
     expires_at: datetime | None
     created_at: datetime
@@ -113,6 +117,7 @@ class ApiTokenResponse(BaseModel):
 class ApiTokenCreated(BaseModel):
     id: uuid.UUID
     name: str
+    companies: list[str]  # the token's company filter (codes)
     token: str
     created_at: datetime
 

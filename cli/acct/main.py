@@ -94,7 +94,8 @@ One system can hold several companies of a group; every record belongs to one of
 - Never copy UUIDs (accounts, clients...) from one company into another: they are
   different books. Keep your notes per company.
 - Group administrators add companies at runtime: acct company create --code co9 --name "..."
-  The creator joins it, so from then on they (and their API tokens) need --company.
+  The creator joins it, so from then on their password login needs --company. API tokens
+  keep working: each has a company filter (acct auth create-token --company CODE).
 - An error "No access to company 'X'" means the chosen code is stale: the message says
   where it came from (--company, ACCT_COMPANY or 'acct company use'); fix that source.
 

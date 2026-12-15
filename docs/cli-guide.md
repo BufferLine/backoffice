@@ -98,6 +98,17 @@ acct company current
 Changes print `[company: CODE]` on stderr when a company was chosen. Group administrators
 also run `acct company create|update|add-member`. See [multi-company.md](multi-company.md).
 
+### API tokens (`acct auth create-token|list-tokens|revoke-token`)
+
+Tokens for agents and scripts. Each carries a company filter: the companies it may act for.
+
+```bash
+acct auth create-token --name co1-agent --company co1   # repeat --company for several
+acct login --token <token> --api-url https://backoffice.example.com
+```
+
+With one company, `--company` can be left out. See [multi-company.md](multi-company.md#api-tokens).
+
 ### `acct whoami`
 
 Show the current logged-in user.

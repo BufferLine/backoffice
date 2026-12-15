@@ -45,6 +45,9 @@ async def list_my_companies(
 ) -> list[CompanyResponse]:
     roles = {m.company.id: [r.name for r in m.roles] for m in await list_memberships(db, identity.id, active_only=False)}
     companies = await list_companies(db)
+    if identity.token_companies is not None:
+        # An API token sees the companies in its filter that are still yours.
+        return [_response(c, roles[c.id]) for c in companies if c.id in identity.token_companies and c.id in roles]
     return [
         _response(c, roles.get(c.id, []))
         for c in companies

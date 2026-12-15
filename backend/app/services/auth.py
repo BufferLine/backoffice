@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config import settings
-from app.models.user import ApiToken, Permission, Role, User, role_permissions, user_roles
+from app.models.user import ApiToken, Permission, Role, User, api_token_companies, role_permissions, user_roles
 
 ALGORITHM = "HS256"
 
@@ -70,9 +70,13 @@ async def create_api_token(
     db: AsyncSession,
     user_id: uuid.UUID,
     name: str,
+    company_ids: list[uuid.UUID],
     expires_at: datetime | None = None,
 ) -> tuple[str, ApiToken]:
-    """Generate a raw token, store its hash, return (raw_token, ApiToken record)."""
+    """Generate a raw token that may act for ``company_ids`` only (its company filter),
+    store its hash, return (raw_token, ApiToken record)."""
+    if not company_ids:
+        raise ValueError("An API token needs at least one company")
     raw_token = secrets.token_urlsafe(32)
     token_hash = _hash_api_token(raw_token)
 
@@ -84,12 +88,24 @@ async def create_api_token(
     )
     db.add(api_token)
     await db.flush()
+    await db.execute(
+        api_token_companies.insert(),
+        [{"token_id": api_token.id, "company_id": c} for c in dict.fromkeys(company_ids)],
+    )
     await db.refresh(api_token)
     return raw_token, api_token
 
 
-async def verify_api_token(db: AsyncSession, raw_token: str) -> uuid.UUID | None:
-    """Verify raw API token, update last_used_at, return user_id or None."""
+async def api_token_company_ids(db: AsyncSession, token_id: uuid.UUID) -> frozenset[uuid.UUID]:
+    """The token's company filter."""
+    rows = await db.execute(
+        select(api_token_companies.c.company_id).where(api_token_companies.c.token_id == token_id)
+    )
+    return frozenset(rows.scalars().all())
+
+
+async def verify_api_token(db: AsyncSession, raw_token: str) -> ApiToken | None:
+    """Verify raw API token, update last_used_at, return the token (user and company) or None."""
     token_hash = _hash_api_token(raw_token)
     result = await db.execute(
         select(ApiToken).where(ApiToken.token_hash == token_hash)
@@ -105,7 +121,7 @@ async def verify_api_token(db: AsyncSession, raw_token: str) -> uuid.UUID | None
 
     api_token.last_used_at = now
     await db.flush()
-    return api_token.user_id
+    return api_token
 
 
 # --- User authentication ---

@@ -43,8 +43,8 @@ acct company add-member co9 --email new@example.com --role accountant --name "Ne
 ```
 
 Creating a company makes you its superadmin, so you then belong to several companies:
-commands without `--company` stop working for your login and every API token of yours
-(`acct company create` says so). Run `acct company use <your usual company>` to keep the
+commands without `--company` stop working for your password login (`acct company
+create` says so); API tokens keep their company filter. Run `acct company use <your usual company>` to keep the
 old behaviour.
 
 Inside a company, its admins manage members with `/api/users`, and only that company's:
@@ -60,10 +60,23 @@ Inside a company, its admins manage members with `/api/users`, and only that com
 
 ### API tokens
 
-An API token acts as its user, for whichever of that user's companies the request names
-(`X-Company`), like their password would. It is not tied to one company: give an agent a
-token of a user who belongs only to the companies the agent should work on. Tokens bound to
-one company are a planned follow-up.
+Users issue their own API tokens, and every token carries a company filter: the companies
+it may act for, chosen when it is made.
+
+```bash
+acct auth create-token --name co1-agent --company co1              # one company
+acct auth create-token --name ops --company co1 --company co3      # several
+acct auth list-tokens                                              # each token's companies
+```
+
+- A user of one company never names it: the token gets that company.
+- A request with a token reaches a company only if it is in the token's filter **and** the
+  user still belongs to it, so removing someone's role stops their tokens at once. With one
+  such company no `X-Company` is needed (even if the user belongs to more); with several,
+  choose per request, as with a password login. Any other company: 403.
+- A token cannot issue a token for companies outside its own filter, and cannot manage the
+  group (create companies, add members): that needs a password login.
+- On upgrade, existing tokens get the original company as their filter.
 
 ## Isolation: how one company's data stays out of another
 

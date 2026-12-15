@@ -64,26 +64,33 @@ async def list_memberships(db: AsyncSession, user_id: uuid.UUID, active_only: bo
     return list(by_company.values())
 
 
-def _matches(company: Company, requested: str) -> bool:
+def company_matches(company: Company, requested: str) -> bool:
     return requested.strip().lower() in (company.code, str(company.id))
 
 
-async def resolve_membership(db: AsyncSession, user_id: uuid.UUID, requested: str | None) -> Membership:
+async def resolve_membership(
+    db: AsyncSession, user_id: uuid.UUID, requested: str | None, allowed: frozenset[uuid.UUID] | None = None
+) -> Membership:
     """Pick the company a request acts for.
 
     Named (X-Company: code or id): it must be one the user belongs to. The same error is
     given whether the company does not exist or the user is not a member of it.
     Not named: the user's only company; several companies need a choice.
+    ``allowed``: an API token's company filter; only those of the user's companies count.
     """
     memberships = await list_memberships(db, user_id)
+    if allowed is not None:
+        memberships = [m for m in memberships if m.company.id in allowed]
     if requested:
         for m in memberships:
-            if _matches(m.company, requested):
+            if company_matches(m.company, requested):
                 return m
         raise CompanyAccessError(f"No access to company '{requested}'")
     if len(memberships) == 1:
         return memberships[0]
     if not memberships:
+        if allowed is not None:
+            raise CompanyAccessError("This API token's companies are no longer yours")
         raise CompanyAccessError("You are not a member of any company")
     codes = ", ".join(m.company.code for m in memberships)
     raise CompanySelectionRequired(
@@ -94,7 +101,7 @@ async def resolve_membership(db: AsyncSession, user_id: uuid.UUID, requested: st
 
 async def get_company(db: AsyncSession, code_or_id: str) -> Company | None:
     for company in (await db.execute(select(Company))).scalars():
-        if _matches(company, code_or_id):
+        if company_matches(company, code_or_id):
             return company
     return None
 
@@ -213,7 +220,7 @@ async def integration_company(db: AsyncSession) -> Company | None:
     from app.config import settings
 
     if settings.INTEGRATIONS_COMPANY:
-        company = next((c for c in await list_companies(db) if _matches(c, settings.INTEGRATIONS_COMPANY)), None)
+        company = next((c for c in await list_companies(db) if company_matches(c, settings.INTEGRATIONS_COMPANY)), None)
     else:
         company = (await db.execute(
             select(Company).order_by(Company.created_at, Company.code).limit(1)

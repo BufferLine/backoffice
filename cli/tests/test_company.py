@@ -165,3 +165,22 @@ def test_add_member_can_create_a_user(runner):
     assert post.call_args.kwargs["json_data"] == {
         "email": "new@x.com", "role": "accountant", "name": "New", "password": "password123",
     }
+
+
+def test_create_token_names_its_companies(runner):
+    created = {"name": "agent", "companies": ["co1", "co3"], "token": "t", "id": "x", "created_at": "now"}
+    with patch("acct.commands.auth.api_post", return_value=created) as post:
+        result = runner.invoke(
+            app, ["auth", "create-token", "--name", "agent", "--company", "co1", "--company", "co3"]
+        )
+    assert result.exit_code == 0, result.output
+    assert post.call_args.kwargs["json_data"] == {"name": "agent", "companies": ["co1", "co3"]}
+    assert "companies: co1, co3" in result.output
+
+    # Without --company: the chosen company, else none (the server uses your only one).
+    with patch("acct.commands.auth.api_post", return_value={**created, "companies": ["co1"]}) as post:
+        runner.invoke(app, ["auth", "create-token", "--name", "agent"])
+    assert post.call_args.kwargs["json_data"] == {"name": "agent"}
+    with patch("acct.commands.auth.api_post", return_value={**created, "companies": ["co3"]}) as post:
+        runner.invoke(app, ["--company", "co3", "auth", "create-token", "--name", "agent"])
+    assert post.call_args.kwargs["json_data"] == {"name": "agent", "companies": ["co3"]}

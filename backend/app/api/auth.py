@@ -10,6 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import AuthenticatedUser, get_identity, get_optional_company_user
+from app.models.company import Company
+from app.models.user import api_token_companies
 from app.database import get_db
 from app.models.user import ApiToken, User
 from app.schemas.user import (
@@ -31,7 +33,7 @@ from app.services.auth import (
     create_refresh_token,
     verify_token,
 )
-from app.services.company import list_memberships
+from app.services.company import company_matches, list_memberships
 
 router = APIRouter()
 limiter = Limiter(key_func=get_remote_address)
@@ -124,13 +126,27 @@ async def list_tokens(
     current_user: Annotated[AuthenticatedUser, Depends(get_identity)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> list[ApiTokenResponse]:
-    """List all API tokens for the current user (excluding revoked)."""
-    result = await db.execute(
+    """List all API tokens for the current user (excluding revoked), with their company filter."""
+    tokens = (await db.execute(
         select(ApiToken)
         .where(ApiToken.user_id == current_user.id, ApiToken.revoked_at.is_(None))
         .order_by(ApiToken.created_at.desc())
-    )
-    return list(result.scalars().all())
+    )).scalars().all()
+    codes: dict[uuid.UUID, list[str]] = {}
+    for token_id, code in await db.execute(
+        select(api_token_companies.c.token_id, Company.code)
+        .join(Company, Company.id == api_token_companies.c.company_id)
+        .where(api_token_companies.c.token_id.in_([t.id for t in tokens]))
+        .order_by(Company.code)
+    ):
+        codes.setdefault(token_id, []).append(code)
+    return [
+        ApiTokenResponse(
+            id=t.id, name=t.name, companies=codes.get(t.id, []), last_used_at=t.last_used_at,
+            expires_at=t.expires_at, created_at=t.created_at,
+        )
+        for t in tokens
+    ]
 
 
 @router.post("/api-tokens", response_model=ApiTokenCreated, status_code=status.HTTP_201_CREATED)
@@ -139,16 +155,44 @@ async def create_token(
     current_user: Annotated[AuthenticatedUser, Depends(get_identity)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> ApiTokenCreated:
+    """Create a token whose company filter is ``companies`` (default: your only company).
+
+    The token then reaches a company only while it is in the filter and you still belong
+    to it. A token cannot make a token for companies outside its own filter.
+    """
+    mine = [m.company for m in await list_memberships(db, current_user.id)]
+    if current_user.token_companies is not None:
+        mine = [c for c in mine if c.id in current_user.token_companies]
+    if body.companies:
+        chosen = []
+        for requested in body.companies:
+            match = next((c for c in mine if company_matches(c, requested)), None)
+            if match is None:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"No access to company '{requested}'")
+            chosen.append(match)
+    elif len(mine) == 1:
+        chosen = mine
+    elif not mine:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="You are not a member of any company")
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Name the companies this token may act for (companies; CLI: --company CODE, repeatable). "
+                   f"One or more of: {', '.join(c.code for c in mine)}",
+        )
+    chosen = list({c.id: c for c in chosen}.values())
+
     raw_token, api_token = await create_api_token(
         db=db,
         user_id=current_user.id,
         name=body.name,
+        company_ids=[c.id for c in chosen],
         expires_at=body.expires_at,
     )
-
     return ApiTokenCreated(
         id=api_token.id,
         name=api_token.name,
+        companies=sorted(c.code for c in chosen),
         token=raw_token,
         created_at=api_token.created_at,
     )
@@ -191,6 +235,9 @@ async def me(
     """Who you are, the companies you belong to, and your roles and permissions in the
     company this request acts for (none when you belong to several and named none)."""
     memberships = await list_memberships(db, current_user.id)
+    if current_user.token_companies is not None:
+        # An API token belongs to the companies in its filter only.
+        memberships = [m for m in memberships if m.company.id in current_user.token_companies]
     return MeResponse(
         id=current_user.id,
         email=current_user.email,

@@ -86,7 +86,8 @@ def create(
         # agent or script using your login or API tokens) must name one.
         typer.echo(
             f"Note: you now belong to {len(mine) + 1} companies, so commands without --company "
-            f"stop working. To keep working as before: acct company use {mine[0]}",
+            f"stop working (API tokens keep their company filter). To keep working as before: "
+            f"acct company use {mine[0]}",
             err=True,
         )
 

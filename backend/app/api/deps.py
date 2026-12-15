@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.models.company import Company
 from app.models.user import Role, User
-from app.services.auth import verify_api_token, verify_token
+from app.services.auth import api_token_company_ids, verify_api_token, verify_token
 from app.services.company import (
     CompanyAccessError,
     CompanySelectionRequired,
@@ -42,12 +42,15 @@ class AuthenticatedUser:
         permissions: list[str],
         roles: list[Role] | None = None,
         company: Company | None = None,
+        token_companies: frozenset[uuid.UUID] | None = None,
     ) -> None:
         self.user = user
         self.permissions = permissions
         self.roles = roles or []
         self.company = company
         self.company_id = company.id if company else None
+        # Set when the caller used an API token: its company filter.
+        self.token_companies = token_companies
         # Proxy common attributes so callers can treat this as a User-like object.
         self.id = user.id
         self.email = user.email
@@ -75,6 +78,7 @@ async def get_identity(
         raise _unauthorized("Not authenticated")
 
     token = credentials.credentials
+    token_companies = None
     # Distinguish JWT (three dot-separated segments) from opaque API tokens.
     if token.count(".") == 2:
         try:
@@ -85,21 +89,24 @@ async def get_identity(
         except (JWTError, KeyError, ValueError):
             raise _unauthorized("Could not validate credentials")
     else:
-        user_id = await verify_api_token(db, token)
-        if user_id is None:
+        api_token = await verify_api_token(db, token)
+        if api_token is None:
             raise _unauthorized("Invalid or revoked API token")
+        user_id = api_token.user_id
+        token_companies = await api_token_company_ids(db, api_token.id)
 
     user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
     if user is None or not user.is_active:
         raise _unauthorized("User not found or inactive")
-    return AuthenticatedUser(user=user, permissions=[])
+    return AuthenticatedUser(user=user, permissions=[], token_companies=token_companies)
 
 
 async def _with_company(
     db: AsyncSession, identity: AuthenticatedUser, requested: str | None
 ) -> AuthenticatedUser:
     try:
-        membership = await resolve_membership(db, identity.id, requested)
+        # An API token reaches only the companies in its filter that its user still belongs to.
+        membership = await resolve_membership(db, identity.id, requested, identity.token_companies)
     except CompanyAccessError as e:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(e))
     except CompanySelectionRequired as e:
@@ -112,6 +119,7 @@ async def _with_company(
         permissions=permissions,
         roles=membership.roles,
         company=membership.company,
+        token_companies=identity.token_companies,
     )
 
 
@@ -168,6 +176,12 @@ def require_group_admin():
     ) -> AuthenticatedUser:
         if not identity.is_group_admin:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Group administrators only")
+        if identity.token_companies is not None:
+            # Managing the group spans companies; a token is for one company's work.
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="API tokens act for one company; log in with your password to manage companies",
+            )
         return identity
 
     return checker
