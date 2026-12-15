@@ -353,3 +353,11 @@ acct bank import \
 ```
 
 The parser uses `pdftotext -layout` to preserve table structure from PDF statements. Multi-currency accounts are automatically split by currency section.
+
+## Outbound: operator feedback
+
+Not a provider integration, but the one other place this backend calls out on its own
+behalf: `POST /api/feedback` forwards operator feedback, only when an operator sends and
+confirms it, to BufferLine's feedback inbox (a Cloudflare Worker shared by BufferLine's
+services) at `FEEDBACK_UPSTREAM_URL`. Set it empty to turn feedback off. Every attempt is
+audit-logged with its payload. Details: [feedback.md](feedback.md).

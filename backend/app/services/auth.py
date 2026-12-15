@@ -165,6 +165,7 @@ _DEFAULT_PERMISSIONS: list[tuple[str, str, str]] = [
     ("task", "write", "Create, complete, and archive tasks"),
     ("journal", "read", "Read journal entries and trial balance"),
     ("journal", "write", "Create, confirm, and delete journal entries"),
+    ("feedback", "send", "Send feedback about the backoffice to its maintainers"),
 ]
 
 _DEFAULT_ROLES: list[tuple[str, str, list[str]]] = [
@@ -187,6 +188,7 @@ _DEFAULT_ROLES: list[tuple[str, str, list[str]]] = [
             "loan:read", "loan:write",
             "task:read", "task:write",
             "journal:read", "journal:write",
+            "feedback:send",
         ],
     ),
     (
@@ -201,6 +203,7 @@ _DEFAULT_ROLES: list[tuple[str, str, list[str]]] = [
             "loan:read", "loan:write",
             "task:read", "task:write",
             "journal:read", "journal:write",
+            "feedback:send",
         ],
     ),
     (
@@ -215,6 +218,7 @@ _DEFAULT_ROLES: list[tuple[str, str, list[str]]] = [
             "loan:read",
             "task:read",
             "journal:read",
+            "feedback:send",
         ],
     ),
 ]
