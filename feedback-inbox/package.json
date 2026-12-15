@@ -1,0 +1,10 @@
+{
+  "name": "backoffice-feedback-inbox",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "test": "node --test --no-warnings=ExperimentalWarning test/*.test.js",
+    "deploy": "npx wrangler deploy"
+  }
+}

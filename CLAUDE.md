@@ -42,6 +42,7 @@ backend/app/              # Python FastAPI + SQLAlchemy
 cli/acct/                 # Python Typer CLI (`acct` command)
 frontend/                 # Next.js 16.2.0
 scripts/                  # Dev/test/deploy scripts
+feedback-inbox/           # Cloudflare Worker receiving `acct feedback` (maintainers' side)
 ```
 
 ## Key Design Decisions
@@ -85,6 +86,7 @@ scripts/                  # Dev/test/deploy scripts
 | CLI guide | [docs/cli-guide.md](docs/cli-guide.md) |
 | Onboarding | [docs/onboarding.md](docs/onboarding.md) |
 | Integrations | [docs/integrations.md](docs/integrations.md) |
+| Operator feedback | [docs/feedback.md](docs/feedback.md) |
 | Server setup | [docs/server-setup.md](docs/server-setup.md) |
 | Upgrading | [docs/upgrading.md](docs/upgrading.md) |
 | Roadmap | [ROADMAP.md](ROADMAP.md) |

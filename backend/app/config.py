@@ -67,6 +67,11 @@ class Settings(BaseSettings):
     ONCHAIN_MIN_CONFIRMATIONS_ETHEREUM: int = 12
     ONCHAIN_MIN_CONFIRMATIONS_BASE: int = 30
 
+    # Operator feedback relay (`acct feedback send`). Unset URL = nothing leaves this
+    # deployment. The sender id and key are issued by the maintainers' feedback inbox.
+    FEEDBACK_UPSTREAM_URL: str | None = None
+    FEEDBACK_SENDER_ID: str | None = None
+    FEEDBACK_SENDER_KEY: str | None = None
 
     @model_validator(mode="after")
     def _normalize_settings(self) -> Self:
@@ -85,7 +90,20 @@ class Settings(BaseSettings):
             logging.getLogger(__name__).warning(
                 "JWT_SECRET is using a default value — do not use in production"
             )
+
+        if self.FEEDBACK_UPSTREAM_URL:
+            url = self.FEEDBACK_UPSTREAM_URL.strip()
+            local = url.startswith(("http://localhost", "http://127.0.0.1"))
+            if not (url.startswith("https://") or local):
+                raise ValueError("FEEDBACK_UPSTREAM_URL must use https:// (feedback can contain financial details)")
+            if self.FEEDBACK_SENDER_KEY is not None and len(self.FEEDBACK_SENDER_KEY) < 32:
+                raise ValueError("FEEDBACK_SENDER_KEY must be at least 32 characters")
+            self.FEEDBACK_UPSTREAM_URL = url
         return self
+
+    @property
+    def feedback_configured(self) -> bool:
+        return bool(self.FEEDBACK_UPSTREAM_URL and self.FEEDBACK_SENDER_ID and self.FEEDBACK_SENDER_KEY)
 
     @property
     def cors_origins_list(self) -> list[str]:

@@ -7,6 +7,7 @@ from acct.commands import account, transaction, commitment
 from acct.commands import payment_method
 from acct.commands import integration, loan
 from acct.commands import journal, report, fx, ledger
+from acct.commands import feedback
 from acct.api_client import api_post
 from acct import config
 from acct.config import save_credentials
@@ -64,6 +65,7 @@ app.add_typer(journal.app, name="journal")
 app.add_typer(report.app, name="report")
 app.add_typer(fx.app, name="fx")
 app.add_typer(ledger.app, name="ledger")
+app.add_typer(feedback.app, name="feedback")
 
 
 AGENT_GUIDE = """
@@ -139,6 +141,7 @@ Over time you should need to ask less and less.
   Ledger:       acct ledger show|set
   FX:           acct fx record|list|show
   Accounts:     acct account create|list|balance
+  Feedback:     acct feedback send|status
 
 ## Double-entry basics
 
@@ -147,6 +150,23 @@ Every journal entry has balanced debit and credit lines:
 - WITHDRAWAL:        debit expense/asset, credit asset(bank)
 - Asset/Expense accounts: balance = debits - credits (debit-normal)
 - Liability/Equity/Revenue accounts: balance = credits - debits (credit-normal)
+
+## Feedback to the maintainers
+
+When the backoffice gets in your way, tell its maintainers with acct feedback send:
+- a command is confusing, its error does not say what to do, or its help is wrong
+- a workflow the user needs is missing, or takes many steps that should be one
+- a command fails in a way that looks like a bug (not a data or input mistake)
+
+  acct feedback send "What happened, what you expected" \\
+    --category bug|idea|question --command "acct ..." --error-file err.txt --dry-run
+
+Rules:
+- Feedback leaves this company's server. Write it yourself; never paste ledger rows,
+  amounts, client or employee names, bank details or UUIDs that are not needed to
+  understand the problem. Describe the data instead ("an invoice in USD").
+- Show the user the --dry-run output and get their OK, then send it again with --yes.
+- One message per problem. If it says rate limited, wait; do not retry in a loop.
 
 Run 'acct <command> --help' for detailed usage of any command.
 """

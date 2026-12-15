@@ -26,6 +26,37 @@ Print agent guide for AI agents.
 acct guide
 ```
 
+### `acct feedback send`
+
+Send feedback about the backoffice to its maintainers: a confusing command, an unhelpful
+error, a missing workflow, a bug. It goes to the backend of the selected profile, which
+forwards it (signed with that server's sender key) to the maintainers' feedback inbox. Only
+what you pass is sent; the CLI prints it with the destination and asks before sending.
+
+```bash
+acct feedback send "invoice issue fails with 409 but does not say which ledger setting is missing" \
+  --category bug --command "acct invoice issue <id>" --error-file err.txt --dry-run   # preview only
+acct feedback send "..." --category bug --command "..." --error-file err.txt --yes   # send
+acct -p co3 feedback send "..." --category idea                                      # another profile
+```
+
+| Option | |
+|--------|--|
+| `--category`, `-c` | `bug`, `idea`, `question`, `other` (default) |
+| `--command` | the command the feedback is about |
+| `--error` / `--error-file` | its error output (`-` reads stdin); the last 4000 characters are kept |
+| `--dry-run` | show exactly what would be sent, send nothing |
+| `--yes`, `-y` | skip the confirmation prompt |
+
+Text is limited to 4000 characters. A `429` means the inbox's rate limit for this deployment
+was reached; the CLI says when to retry. If the server has no `FEEDBACK_UPSTREAM_URL`, nothing
+is sent. See [feedback.md](feedback.md).
+
+### `acct feedback status`
+
+Show where this profile's server delivers feedback (inbox URL and sender id), or that it is
+not configured.
+
 ---
 
 ## Authentication

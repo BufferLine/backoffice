@@ -1,0 +1,140 @@
+"""Send feedback about the backoffice to its maintainers.
+
+The CLI posts to the backend of the selected profile; that server signs the
+feedback with its own sender key and forwards it to the maintainers' inbox
+(see docs/feedback.md). Only what is passed here is sent: never ledger data.
+"""
+import sys
+from importlib import metadata
+from typing import Optional
+
+import typer
+
+from acct import config
+from acct.api_client import _handle_error, _request
+from acct.formatters import print_error, print_success
+
+app = typer.Typer(help="Send feedback about the backoffice to its maintainers")
+
+CATEGORIES = ("bug", "idea", "question", "other")
+MAX_TEXT = 4000
+MAX_COMMAND = 500
+MAX_ERROR = 4000
+TRUNCATED = "...(truncated)\n"
+
+
+def cli_version() -> str:
+    try:
+        return metadata.version("backoffice-cli")
+    except metadata.PackageNotFoundError:
+        return "unknown"
+
+
+def _tail(text: str, limit: int) -> str:
+    """Keep the end of long error output: that is where the error usually is."""
+    if len(text) <= limit:
+        return text
+    return TRUNCATED + text[-(limit - len(TRUNCATED)):]
+
+
+def _destination() -> Optional[dict]:
+    """Where this profile's server forwards feedback; None if it cannot say."""
+    resp = _request("get", "/api/feedback/destination")
+    if resp.status_code == 404:
+        return None  # server predates the feedback relay
+    _handle_error(resp)
+    return resp.json()
+
+
+def _describe(dest: Optional[dict]) -> str:
+    if dest is None:
+        return "unknown (this server has no feedback relay; upgrade it)"
+    if not dest.get("configured"):
+        return "nowhere: this server has no FEEDBACK_UPSTREAM_URL, so nothing can be sent"
+    return f"{dest['upstream_url']} as sender '{dest['sender_id']}'"
+
+
+@app.command()
+def send(
+    text: str = typer.Argument(..., help="The feedback, in your own words"),
+    category: str = typer.Option("other", "--category", "-c", help="bug | idea | question | other"),
+    command: Optional[str] = typer.Option(None, "--command", help="The acct command this is about, e.g. 'acct invoice issue ...'"),
+    error: Optional[str] = typer.Option(None, "--error", help="Error output of that command"),
+    error_file: Optional[str] = typer.Option(None, "--error-file", help="Read error output from a file ('-' for stdin)"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Send without the confirmation prompt"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Show exactly what would be sent, and send nothing"),
+) -> None:
+    """Send feedback to the backoffice maintainers (shows it first; asks before sending)."""
+    if category not in CATEGORIES:
+        print_error(f"--category must be one of: {', '.join(CATEGORIES)}")
+        raise typer.Exit(2)
+    if not text.strip():
+        print_error("Feedback text is empty")
+        raise typer.Exit(2)
+    if len(text) > MAX_TEXT:
+        print_error(f"Feedback text is {len(text)} characters; the limit is {MAX_TEXT}. Shorten it.")
+        raise typer.Exit(2)
+    if command is not None and len(command) > MAX_COMMAND:
+        print_error(f"--command is longer than {MAX_COMMAND} characters")
+        raise typer.Exit(2)
+    if error is not None and error_file is not None:
+        print_error("Use either --error or --error-file, not both")
+        raise typer.Exit(2)
+    if error_file is not None:
+        try:
+            error = sys.stdin.read() if error_file == "-" else open(error_file, encoding="utf-8", errors="replace").read()
+        except OSError as e:
+            print_error(f"Cannot read {error_file}: {e}")
+            raise typer.Exit(2)
+    if error is not None:
+        error = _tail(error, MAX_ERROR)
+
+    payload = {"category": category, "text": text, "cli_version": cli_version()}
+    if command:
+        payload["command"] = command
+    if error:
+        payload["error_output"] = error
+
+    dest = _destination()
+    typer.echo("Feedback to send (nothing else is attached: no ledger, client or payroll data):")
+    typer.echo(f"  profile:     {config.current_profile()} ({config.get_api_url()})")
+    typer.echo(f"  delivered:   {_describe(dest)}")
+    typer.echo(f"  category:    {category}")
+    typer.echo(f"  cli_version: {payload['cli_version']}")
+    if command:
+        typer.echo(f"  command:     {command}")
+    typer.echo("  text:")
+    for line in text.splitlines() or [""]:
+        typer.echo(f"    {line}")
+    if error:
+        typer.echo("  error_output:")
+        for line in error.splitlines():
+            typer.echo(f"    {line}")
+
+    if dry_run:
+        typer.echo("\nDry run: nothing was sent.")
+        return
+    if dest is not None and not dest.get("configured"):
+        print_error("This server is not configured to forward feedback (FEEDBACK_UPSTREAM_URL). Nothing was sent.")
+        raise typer.Exit(1)
+    if not yes and not typer.confirm("\nSend this feedback?", default=False):
+        typer.echo("Not sent.")
+        raise typer.Exit(1)
+
+    resp = _request("post", "/api/feedback", json=payload)
+    if resp.status_code == 429:
+        retry = resp.headers.get("Retry-After")
+        wait = f" Try again in {int(retry) // 60 + 1} minutes." if retry and retry.isdigit() else ""
+        print_error(f"Feedback is rate limited.{wait} Nothing was delivered.")
+        raise typer.Exit(1)
+    _handle_error(resp)
+    data = resp.json()
+    note = " (already received)" if data.get("status") == "duplicate" else ""
+    print_success(f"Feedback sent{note}: {data['id']}")
+
+
+@app.command()
+def status() -> None:
+    """Show where feedback from this profile's server is delivered."""
+    typer.echo(f"profile:   {config.current_profile()} ({config.get_api_url()})")
+    typer.echo(f"delivered: {_describe(_destination())}")

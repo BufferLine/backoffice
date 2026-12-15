@@ -36,6 +36,22 @@ jobs:
           pip install -e .
           python -m pytest tests -v --tb=short
 
+  feedback-inbox:
+    name: Feedback Inbox (Worker)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: feedback-inbox
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run Worker tests
+        run: npm test
+
   integration-tests:
     name: Integration Tests
     needs: unit-tests
