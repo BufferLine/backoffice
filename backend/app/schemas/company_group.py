@@ -40,3 +40,13 @@ class CompanyUpdate(BaseModel):
 class MemberAdd(BaseModel):
     email: EmailStr
     role: str  # role name, e.g. "accountant"
+    # Only to create a user who does not exist yet (e.g. staff of a newly added company).
+    name: str | None = None
+    password: str | None = None
+
+    @field_validator("password")
+    @classmethod
+    def check_password(cls, v: str | None) -> str | None:
+        from app.schemas.user import _validate_password
+
+        return None if v is None else _validate_password(v)

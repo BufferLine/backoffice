@@ -77,13 +77,13 @@ async def invite_user(
 
     user = (await db.execute(select(User).where(User.email == body.email))).scalar_one_or_none()
     if user is not None:
-        if company_id in await member_company_ids(db, user.id):
+        # Only a group administrator brings an existing user of the group into another
+        # company; everyone else gets the same answer whether or not the email is used
+        # elsewhere, so this does not reveal who works for the other companies.
+        if not current_user.is_group_admin or company_id in await member_company_ids(db, user.id):
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A user with this email already exists")
         if role is None:
-            raise HTTPException(
-                status_code=status.HTTP_409_CONFLICT,
-                detail="A user with this email already exists in another company; pass role_id to add them here",
-            )
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Pass role_id to add this user here")
     else:
         if body.password is None:
             raise HTTPException(status_code=422, detail="password is required for a new user")
@@ -137,17 +137,20 @@ async def update_user(
 ) -> UserResponse:
     user = await _get_member(db, user_id, current_user.company_id)
 
-    if body.is_active is not None and body.is_active != user.is_active:
-        # Deactivating locks the user out of every company; only a group admin may do
-        # that to someone who also works for other companies. To remove them from this
-        # company only, remove their roles here.
-        others = await member_company_ids(db, user.id) - {current_user.company_id}
-        if others and not current_user.is_group_admin:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="This user also belongs to other companies; remove their roles here instead, "
-                       "or ask a group administrator to deactivate them",
-            )
+    # A user's account (name, active) is shared by every company they work for: only a
+    # group admin changes it for someone who also works elsewhere, or for a group admin.
+    # To remove someone from this company only, remove their roles here.
+    shared = bool(await member_company_ids(db, user.id) - {current_user.company_id}) or user.is_group_admin
+    changes_account = (body.is_active is not None and body.is_active != user.is_active) or (
+        body.name is not None and body.name != user.name
+    )
+    if changes_account and shared and not current_user.is_group_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This user's account is shared with other companies (or is a group administrator); "
+                   "remove their roles here instead, or ask a group administrator",
+        )
+    if body.is_active is not None:
         user.is_active = body.is_active
     if body.name is not None:
         user.name = body.name
@@ -168,9 +171,12 @@ async def assign_role(
     current_user: Annotated[AuthenticatedUser, Depends(require_permission("admin:manage_roles"))],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> UserResponse:
-    """Give a user a role in this company (this also makes them a member)."""
+    """Give a member of this company a role, or a just-invited user (no company yet) their first one."""
     user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
-    if user is None:
+    memberships = await member_company_ids(db, user_id) if user is not None else set()
+    # A user of other companies only: as if they did not exist (group admins add
+    # them with POST /api/companies/{code}/members).
+    if user is None or (memberships and current_user.company_id not in memberships):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     role = await _get_role(db, body.role_id)
 

@@ -204,10 +204,18 @@ async def create_company(
 
 
 async def integration_company(db: AsyncSession) -> Company | None:
-    """The company the server's integration credentials (env settings) belong to."""
+    """The company the server's integration credentials (env settings) belong to.
+
+    INTEGRATIONS_COMPANY names it; unset, it is the first company created (on an
+    upgraded system, the original one). It never moves to another company: adding
+    companies leaves it where it is, and if it is deactivated integrations stop.
+    """
     from app.config import settings
 
-    companies = [c for c in await list_companies(db) if c.is_active]
     if settings.INTEGRATIONS_COMPANY:
-        return next((c for c in companies if _matches(c, settings.INTEGRATIONS_COMPANY)), None)
-    return companies[0] if len(companies) == 1 else None
+        company = next((c for c in await list_companies(db) if _matches(c, settings.INTEGRATIONS_COMPANY)), None)
+    else:
+        company = (await db.execute(
+            select(Company).order_by(Company.created_at, Company.code).limit(1)
+        )).scalar_one_or_none()
+    return company if company is not None and company.is_active else None

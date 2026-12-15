@@ -30,6 +30,8 @@ def list_companies() -> None:
 @app.command()
 def current() -> None:
     """The company commands act for now (from --company, ACCT_COMPANY, 'company use', or your only one)."""
+    code, source = config.company_choice()
+    typer.echo(f"Chosen: {code} (from {source})" if code else "Chosen: none (the server uses your only company)", err=True)
     print_json(api_get("/api/companies/current"))
 
 
@@ -50,6 +52,9 @@ def use(
     match = next((c for c in _companies() if c["code"] == code), None)
     if match is None or not match["roles"]:
         print_error(f"You are not a member of company '{code}'. See: acct company list")
+        raise typer.Exit(1)
+    if not match["is_active"]:
+        print_error(f"Company '{code}' is inactive: nobody can act for it")
         raise typer.Exit(1)
     try:
         config.save_default_company(code)
@@ -73,8 +78,17 @@ def create(
         "code": code, "name": name, "legal_name": legal_name, "uen": uen,
         "jurisdiction": jurisdiction, "default_currency": currency,
     })
-    print_success(f"Company {data['code']} created ({data['name']})")
+    print_success(f"Company {data['code']} created ({data['name']}); you are its superadmin")
     typer.echo(f"Act for it with: acct --company {data['code']} ...  or  acct company use {data['code']}")
+    mine = [c["code"] for c in _companies() if c["roles"] and c["code"] != data["code"]]
+    if mine and not config.current_company():
+        # Until now one company needed no choice; from here every command (and every
+        # agent or script using your login or API tokens) must name one.
+        typer.echo(
+            f"Note: you now belong to {len(mine) + 1} companies, so commands without --company "
+            f"stop working. To keep working as before: acct company use {mine[0]}",
+            err=True,
+        )
 
 
 @app.command()
@@ -95,12 +109,20 @@ def update(
 @app.command("add-member")
 def add_member(
     code: str = typer.Argument(..., help="Company code"),
-    email: str = typer.Option(..., "--email", help="An existing user's email (yours included)"),
+    email: str = typer.Option(..., "--email", help="The user's email (yours included)"),
     role: str = typer.Option(..., "--role", help="Role name, e.g. accountant, viewer, admin, superadmin"),
+    name: Optional[str] = typer.Option(
+        None, "--name", help="Create the user if they do not exist yet (asks for their initial password)"
+    ),
+    password: Optional[str] = typer.Option(None, "--password", help="Initial password for a new user"),
 ) -> None:
-    """Give an existing user a role in a company (group administrators).
+    """Give a user a role in a company (group administrators); --name creates a new user.
 
-    Company admins can add people to their own company through POST /api/users/invite.
+    Company admins add brand-new people to their own company through POST /api/users/invite.
     """
-    api_post(f"/api/companies/{code}/members", json_data={"email": email, "role": role})
+    body = {"email": email, "role": role}
+    if name:
+        body["name"] = name
+        body["password"] = password or typer.prompt("Initial password for the new user", hide_input=True)
+    api_post(f"/api/companies/{code}/members", json_data=body)
     print_success(f"{email} is now {role} in {code}")

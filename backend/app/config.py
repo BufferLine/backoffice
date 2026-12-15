@@ -47,9 +47,9 @@ class Settings(BaseSettings):
     # Integration framework
     ENABLE_SYNC_SCHEDULER: bool = False
     # The provider credentials below are one set per server. They belong to the company
-    # with this code; unset, to the only company if there is exactly one. With several
-    # companies and no code set, integrations are off: one company's bank feed must never
-    # land in another company's books.
+    # with this code; unset, to the first company created. They never move to another
+    # company: if theirs is deactivated, integrations stop (a bank feed must never land in
+    # another company's books).
     INTEGRATIONS_COMPANY: str | None = None
     AIRWALLEX_CLIENT_ID: str | None = None
     AIRWALLEX_API_KEY: str | None = None

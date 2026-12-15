@@ -13,9 +13,11 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from app.database import Base
 from app.models.client import Client
+from app.models.company import Company
 from app.models.invoice import Invoice
 from app.models.user import Permission, Role, User
 from app.services.auth import create_access_token, hash_password
+from app.services.company import grant_role
 from app.tenancy import GLOBAL_TABLES, set_company_context, tenant_table_names
 from tests.conftest import ApiSessionLocal, TEST_COMPANY_CODE
 
@@ -213,6 +215,55 @@ async def test_membership_is_per_company(client: AsyncClient):
 
 
 @pytest.mark.asyncio
+async def test_company_admins_cannot_reach_other_companies_users(client: AsyncClient):
+    """B's admin manages B's people only: no pulling in, renaming or locking out others."""
+    group = ctx["group"]
+    # A group admin creates staff that do not exist yet, straight into a company.
+    a_only, b_admin = (f"{p}-{uuid.uuid4().hex[:6]}@test.com" for p in ("a-only", "b-admin"))
+    for email, code, role in ((a_only, ctx["a"], "accountant"), (b_admin, ctx["b"], "admin")):
+        resp = await client.post(f"/api/companies/{code}/members", json={"email": email, "role": role}, headers=group)
+        assert resp.status_code == 404 and "pass name and password" in resp.json()["detail"]
+        resp = await client.post(
+            f"/api/companies/{code}/members",
+            json={"email": email, "role": role, "name": email.split("@")[0], "password": "password123"},
+            headers=group,
+        )
+        assert resp.status_code == 200, resp.text
+    async with ApiSessionLocal() as s:
+        ids = dict((await s.execute(select(User.email, User.id).where(User.email.in_([a_only, b_admin])))).all())
+        viewer = (await s.execute(select(Role.id).where(Role.name == "viewer"))).scalar_one()
+    hb = _bearer(ids[b_admin])
+    a_user = ids[a_only]
+
+    # Same answer whether the email is used in another company or not: no enumeration.
+    resp = await client.post(
+        "/api/users/invite",
+        json={"email": a_only, "name": "x", "password": "password123", "role_id": str(viewer)}, headers=hb,
+    )
+    assert resp.status_code == 409 and resp.json()["detail"] == "A user with this email already exists"
+    # Nor by id.
+    resp = await client.post(f"/api/users/{a_user}/roles", json={"role_id": str(viewer)}, headers=hb)
+    assert resp.status_code == 404
+    assert (await client.get("/api/clients", headers=_bearer(a_user))).status_code == 200  # still one company
+
+    # Once they work for both, B's admin cannot change their shared account...
+    resp = await client.post(f"/api/companies/{ctx['b']}/members", json={"email": a_only, "role": "viewer"}, headers=group)
+    assert resp.status_code == 200
+    for change in ({"name": "Renamed by B"}, {"is_active": False}):
+        assert (await client.patch(f"/api/users/{a_user}", json=change, headers=hb)).status_code == 403
+    # ...but can take them out of B.
+    resp = await client.delete(f"/api/users/{a_user}/roles/{viewer}", headers=hb)
+    assert resp.status_code == 200, resp.text
+
+    # A group admin who works in B only cannot be locked out by B's admin.
+    g2 = await _new_user(f"g2-{uuid.uuid4().hex[:6]}@test.com", group_admin=True)
+    async with ApiSessionLocal() as s:
+        await grant_role(s, g2, viewer, uuid.UUID(ctx[f"{ctx['b']}_id"]))
+        await s.commit()
+    assert (await client.patch(f"/api/users/{g2}", json={"is_active": False}, headers=hb)).status_code == 403
+
+
+@pytest.mark.asyncio
 async def test_only_group_admins_manage_companies(client: AsyncClient):
     uid = await _new_user(f"plain-{uuid.uuid4().hex[:6]}@test.com")
     resp = await client.post("/api/companies", json={"code": "nope", "name": "Nope"}, headers=_bearer(uid))
@@ -277,7 +328,17 @@ async def test_integration_credentials_belong_to_one_company(monkeypatch):
     from app.services.company import integration_company
 
     async with ApiSessionLocal() as s:
+        # Unset: the first company created keeps them, however many companies are added.
         monkeypatch.setattr(settings, "INTEGRATIONS_COMPANY", None)
-        assert await integration_company(s) is None  # several companies, none named
+        assert (await integration_company(s)).code == TEST_COMPANY_CODE
         monkeypatch.setattr(settings, "INTEGRATIONS_COMPANY", ctx["a"])
         assert (await integration_company(s)).code == ctx["a"]
+
+        # Deactivating the owner stops integrations; they never move to another company.
+        company = (await s.execute(select(Company).where(Company.code == ctx["a"]))).scalar_one()
+        company.is_active = False
+        await s.flush()
+        assert await integration_company(s) is None
+        monkeypatch.setattr(settings, "INTEGRATIONS_COMPANY", None)
+        assert (await integration_company(s)).code == TEST_COMPANY_CODE
+        await s.rollback()

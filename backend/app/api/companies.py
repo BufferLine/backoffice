@@ -17,6 +17,7 @@ from app.models.company import Company
 from app.models.user import Role, User
 from app.schemas.company_group import CompanyCreate, CompanyResponse, CompanyUpdate, MemberAdd
 from app.services.audit import AuditService
+from app.services.auth import hash_password
 from app.services.company import (
     CompanyConflict,
     create_company,
@@ -115,20 +116,32 @@ async def add_member(
     admin: Annotated[AuthenticatedUser, Depends(require_group_admin())],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> CompanyResponse:
-    """Give an existing user (yourself included) a role in any company of the group."""
+    """Give a user (yourself included) a role in any company of the group.
+
+    A user who does not exist yet is created when name and password are given.
+    """
     company = await _company_or_404(db, code)
-    user = (await db.execute(select(User).where(User.email == body.email))).scalar_one_or_none()
-    if user is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     role = (await db.execute(select(Role).where(Role.name == body.role))).scalar_one_or_none()
     if role is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Role '{body.role}' not found")
+    user = (await db.execute(select(User).where(User.email == body.email))).scalar_one_or_none()
+    created = False
+    if user is None:
+        if not (body.name and body.password):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="User not found; pass name and password to create them",
+            )
+        user = User(email=body.email, name=body.name, password_hash=hash_password(body.password), is_active=True)
+        db.add(user)
+        await db.flush()
+        created = True
 
     if await grant_role(db, user.id, role.id, company.id):
         await set_company_context(db, company.id)
         await AuditService(db).log(
             action="company.member_add", entity_type="user", entity_id=user.id, actor_id=admin.id,
-            input_data={"company": company.code, "email": body.email, "role": role.name},
+            input_data={"company": company.code, "email": body.email, "role": role.name, "created_user": created},
         )
     roles = {m.company.id: [r.name for r in m.roles] for m in await list_memberships(db, admin.id, active_only=False)}
     return _response(company, roles.get(company.id, []))
