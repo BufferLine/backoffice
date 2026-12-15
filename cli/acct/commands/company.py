@@ -125,14 +125,30 @@ def add_member(
         None, "--name", help="Create the user if they do not exist yet (asks for their initial password)"
     ),
     password: Optional[str] = typer.Option(None, "--password", help="Initial password for a new user"),
+    existing: bool = typer.Option(
+        False, "--existing", help="The account exists and is this person's own: add it as it is"
+    ),
+    reset_password: bool = typer.Option(
+        False, "--reset-password", help="The account exists: set a new password first (and reactivate it)"
+    ),
 ) -> None:
     """Give a user a role in a company (group administrators); --name creates a new user.
 
-    Company admins add brand-new people to their own company with: acct user invite
+    Adding an account that already exists to another company needs --existing (it is this
+    person's own) or --reset-password (set a new password: whoever created the account knew
+    the old one). Company admins add brand-new people with: acct user invite
     """
-    body = {"email": email, "role": role}
+    body: dict = {"email": email, "role": role}
     if name:
         body["name"] = name
-        body["password"] = password or typer.prompt("Initial password for the new user", hide_input=True)
+    if name or reset_password:
+        body["password"] = password or typer.prompt(
+            "New password" if reset_password else "Initial password for the new user", hide_input=True
+        )
+    if existing:
+        body["existing"] = True
+    if reset_password:
+        body["reset_password"] = True
     api_post(f"/api/companies/{code}/members", json_data=body)
-    print_success(f"{email} is now {role} in {code}" + (" (new account created)" if name else ""))
+    note = " (new account created)" if name else " (password reset)" if reset_password else ""
+    print_success(f"{email} is now {role} in {code}{note}")

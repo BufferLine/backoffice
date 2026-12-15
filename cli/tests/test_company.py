@@ -235,3 +235,25 @@ def test_code_change_moves_the_saved_default_even_when_overridden(runner, monkey
         result = runner.invoke(app, ["company", "update", "CO1", "--code", "alpha"])
     assert result.exit_code == 0, result.output
     assert config.saved_default_company() == "alpha"
+
+
+def test_a_broken_saved_default_does_not_block_clearing_it(runner):
+    creds = _saved()
+    creds["company"] = "Old Co"
+    config._write(creds)
+    result = runner.invoke(app, ["company", "use", "--clear"])
+    assert result.exit_code == 0, result.output
+    assert "company" not in _saved()
+
+
+def test_add_member_existing_and_reset_password(runner):
+    with patch("acct.commands.company.api_post", return_value={}) as post:
+        result = runner.invoke(app, ["company", "add-member", "co2", "--email", "a@x.com", "--role", "viewer", "--existing"])
+        assert result.exit_code == 0, result.output
+        assert post.call_args.kwargs["json_data"] == {"email": "a@x.com", "role": "viewer", "existing": True}
+        result = runner.invoke(app, ["company", "add-member", "co2", "--email", "a@x.com", "--role", "viewer",
+                                     "--reset-password", "--password", "NewPassw0rd!"])
+        assert result.exit_code == 0, result.output
+        assert post.call_args.kwargs["json_data"] == {
+            "email": "a@x.com", "role": "viewer", "password": "NewPassw0rd!", "reset_password": True}
+        assert "(password reset)" in result.output

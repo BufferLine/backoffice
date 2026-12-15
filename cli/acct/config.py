@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 import re
 from pathlib import Path
 from typing import Optional
@@ -16,6 +17,7 @@ _PROFILE_NAME = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 _COMPANY_CODE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 _active_profile: Optional[str] = None
 _active_company: Optional[str] = None
+_warned_saved_company = False
 
 
 class ProfileError(ValueError):
@@ -55,13 +57,26 @@ def current_company() -> Optional[str]:
 
 def company_choice() -> tuple[Optional[str], Optional[str]]:
     """(company code, where the choice came from), or (None, None) when nothing is chosen."""
+    saved_source = f"profile '{current_profile()}' default (acct company use)"
     for name, source in (
         (_active_company, "--company"),
         (os.environ.get("ACCT_COMPANY"), "ACCT_COMPANY"),
-        (_load_credentials().get("company"), f"profile '{current_profile()}' default (acct company use)"),
+        (_load_credentials().get("company"), saved_source),
     ):
-        if name:
+        if not name:
+            continue
+        try:
             return _validate_company(name), source
+        except ProfileError as e:
+            if source != saved_source:
+                raise ProfileError(f"{e} (from {source})") from None
+            # A broken saved default must not block every command, including the one that
+            # clears it: ignore it, and say how to fix it.
+            global _warned_saved_company
+            if not _warned_saved_company:
+                _warned_saved_company = True
+                print(f"Warning: ignoring {source}: {e}. Clear it with: acct company use --clear",
+                      file=sys.stderr)
     return None, None
 
 
