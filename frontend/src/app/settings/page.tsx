@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
+import { clearCompany, getCompany, setCompany } from "@/lib/company";
 import type { Me } from "@/lib/types";
 
 const securityEvents = [
@@ -105,9 +106,9 @@ export default function SettingsPage() {
     async function loadAccount() {
       try {
         const data = await api.get<Me>("/api/auth/me");
-        const stored = localStorage.getItem("company");
+        const stored = getCompany();
         if (stored && !data.companies.some((c) => c.code === stored)) {
-          localStorage.removeItem("company"); // removed from it, or it was deactivated
+          clearCompany(); // removed from it, or it was deactivated
         }
         if (!cancelled) {
           setMe(data);
@@ -131,7 +132,7 @@ export default function SettingsPage() {
   }, []);
 
   function switchCompany(code: string) {
-    localStorage.setItem("company", code);
+    setCompany(code);
     window.location.reload();
   }
 
@@ -143,7 +144,7 @@ export default function SettingsPage() {
     } finally {
       localStorage.removeItem("access_token");
       localStorage.removeItem("refresh_token");
-      localStorage.removeItem("company");
+      clearCompany();
       router.push("/login");
     }
   }
@@ -167,6 +168,12 @@ export default function SettingsPage() {
   return (
     <main className="min-h-screen bg-[radial-gradient(circle_at_top_left,_rgba(14,165,233,0.18),_transparent_32%),radial-gradient(circle_at_top_right,_rgba(245,158,11,0.16),_transparent_26%),linear-gradient(180deg,_var(--surface)_0%,_var(--background)_52%)] px-6 py-8 text-[var(--foreground)] sm:px-10 lg:px-14">
       <div className="mx-auto flex max-w-7xl flex-col gap-8">
+        {me && me.companies.length === 0 && (
+          <p className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            You do not belong to any company yet, so there is nothing to show. Ask a group
+            administrator to add you (acct company add-member).
+          </p>
+        )}
         {me && me.companies.length > 1 && (
           <label className="flex items-center gap-3 text-sm">
             <span className="font-medium">

@@ -1,3 +1,5 @@
+import { clearCompany, getCompany } from "@/lib/company";
+
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "";
 
 export class ApiError extends Error {
@@ -23,8 +25,7 @@ export async function apiFetch<T>(
   const token =
     typeof window !== "undefined" ? localStorage.getItem("access_token") : null;
   // Only set for users of several companies; one company needs no choice.
-  const company =
-    typeof window !== "undefined" ? localStorage.getItem("company") : null;
+  const company = getCompany();
 
   const isFormData = options?.body instanceof FormData;
 
@@ -50,7 +51,7 @@ export async function apiFetch<T>(
     }
     if (typeof window !== "undefined" && isCompanyChoiceError(res.status, detail)) {
       // The stored company is no longer ours, or one must be chosen: go pick one.
-      localStorage.removeItem("company");
+      clearCompany();
       if (window.location.pathname !== "/settings") {
         window.location.assign("/settings");
       }

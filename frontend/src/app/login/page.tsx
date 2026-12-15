@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
+import { clearCompany } from "@/lib/company";
 import type { AuthTokens, Me } from "@/lib/types";
 
 export default function LoginPage() {
@@ -26,7 +27,7 @@ export default function LoginPage() {
         localStorage.setItem("refresh_token", data.refresh_token);
       }
       // A company chosen by whoever used this browser before is not ours.
-      localStorage.removeItem("company");
+      clearCompany();
       const me = await api.get<Me>("/api/auth/me");
       // One company: nothing to choose. Several: pick one first.
       router.push(me.companies.length > 1 ? "/settings" : "/");
