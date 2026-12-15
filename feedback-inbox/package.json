@@ -1,5 +1,5 @@
 {
-  "name": "backoffice-feedback-inbox",
+  "name": "bufferline-feedback-inbox",
   "private": true,
   "type": "module",
   "engines": { "node": ">=22.13" },

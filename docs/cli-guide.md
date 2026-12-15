@@ -30,7 +30,7 @@ acct guide
 
 Send feedback about the backoffice to its maintainers: a confusing command, an unhelpful
 error, a missing workflow, a bug. It goes to the backend of the selected profile, which
-forwards it (signed with that server's sender key) to the maintainers' feedback inbox. Only
+forwards it (signed with that server's sender key) to the BufferLine feedback inbox. Only
 what you pass is sent; the CLI prints it with the destination and asks before sending.
 
 ```bash

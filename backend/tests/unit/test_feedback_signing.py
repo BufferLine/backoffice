@@ -9,10 +9,10 @@ from app.services.feedback import build_payload, sign
 
 # Same vector as feedback-inbox/test/inbox.test.js.
 RAW = (
-    '{"id":"0b6e3c1e-4f0a-4d3e-9a51-2f7d8c9e1a10","category":"idea",'
-    '"text":"Add acct report cashflow","backend_version":"0.1.0"}'
+    '{"id":"0b6e3c1e-4f0a-4d3e-9a51-2f7d8c9e1a10","service":"backoffice","category":"idea",'
+    '"text":"Add acct report cashflow","meta":{"backend_version":"0.1.0"}}'
 )
-SIG = "v1=3bfc120453f02108ddddf57ad1b877081b62bfa262d7264d030a479c3056ad9e"
+SIG = "v1=a379e0f9b2009f735a5828251f3bf9d0569de4e613709266e6717aa68ddacbc6"
 
 
 def test_signature_matches_shared_vector():
@@ -25,7 +25,9 @@ def test_payload_carries_only_operator_fields():
         "category": "bug", "text": "t", "command": None, "error_output": "e",
         "cli_version": "0.1.0", "unexpected": "ledger dump",
     })
-    assert set(payload) == {"id", "backend_version", "category", "text", "error_output", "cli_version"}
+    assert set(payload) == {"id", "service", "category", "text", "error_output", "meta"}
+    assert payload["service"] == "backoffice"
+    assert set(payload["meta"]) == {"backend_version", "cli_version"}
     assert payload["id"] == str(fid)
     json.dumps(payload)
 

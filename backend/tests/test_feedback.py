@@ -86,8 +86,10 @@ async def test_feedback_is_signed_forwarded_and_audited(client: AsyncClient, aut
 
     assert len(inbox.requests) == 1
     sent = json.loads(inbox.requests[0].content)
-    # Only what the operator supplied, plus id and backend version.
-    assert set(sent) == {"id", "category", "text", "command", "error_output", "cli_version", "backend_version"}
+    # Only what the operator supplied, plus id, service name and versions.
+    assert set(sent) == {"id", "service", "category", "text", "command", "error_output", "meta"}
+    assert sent["service"] == "backoffice"
+    assert sent["meta"]["cli_version"] == "0.1.0"
     assert sent["id"] == data["id"]
 
     entry = await _audit(data["id"])

@@ -36,7 +36,12 @@ beforeEach(() => {
   db.exec(SCHEMA);
   env = {
     DB: fakeD1(db),
-    SENDER_KEYS: JSON.stringify({ co1: KEY_CO1, co2: KEY_CO2, short: "tooshort" }),
+    SENDER_KEYS: JSON.stringify({
+      co1: { key: KEY_CO1, services: ["backoffice"] },
+      co2: { key: KEY_CO2, services: ["*"] },
+      short: { key: "tooshort", services: ["backoffice"] },
+      bare: KEY_CO1, // old flat format: ignored, never accepted
+    }),
     ADMIN_TOKEN: ADMIN,
     IP_LIMIT_PER_HOUR: "100",
     SENDER_LIMIT_PER_HOUR: "3",
@@ -44,7 +49,10 @@ beforeEach(() => {
 });
 
 function feedback(overrides = {}) {
-  return { id: randomUUID(), category: "bug", text: "invoice issue is confusing", cli_version: "0.1.0", ...overrides };
+  return {
+    id: randomUUID(), service: "backoffice", category: "bug", text: "invoice issue is confusing",
+    meta: { cli_version: "0.1.0", backend_version: "0.1.0" }, ...overrides,
+  };
 }
 
 function signed(body, { sender = "co1", key = KEY_CO1, ts = NOW, ip = "203.0.113.5", sig } = {}) {
@@ -79,6 +87,8 @@ test("a correctly signed feedback is stored", async () => {
 
   const row = await (await handle(admin(`/v1/feedback/${fb.id}`), env, NOW)).json();
   assert.equal(row.sender_id, "co1");
+  assert.equal(row.service, "backoffice");
+  assert.deepEqual(row.meta, { cli_version: "0.1.0", backend_version: "0.1.0" });
   assert.equal(row.text, fb.text);
   assert.equal(row.command, "acct invoice issue X");
   assert.equal(row.status, "open");
@@ -101,6 +111,7 @@ test("authentication failures are all a generic 401 and store nothing", async ()
     signed(fb, { key: KEY_CO2 }), // signed with another sender's key
     signed(fb, { sender: "unknown" }),
     signed(fb, { sender: "short", key: "tooshort" }), // keys under 32 chars are ignored
+    signed(fb, { sender: "bare", key: KEY_CO1 }), // entries without a service scope are ignored
     signed(fb, { sig: "v1=deadbeef" }),
     signed(fb, { ts: NOW - 301 }), // stale: replay window is 5 minutes
     signed(fb, { ts: NOW + 301 }),
@@ -163,6 +174,12 @@ test("invalid payloads are rejected with 400 and oversized bodies with 413", asy
     feedback({ text: "   " }),
     feedback({ error_output: "x".repeat(4001) }),
     feedback({ command: 42 }),
+    feedback({ service: undefined }),
+    feedback({ service: "Back Office" }),
+    feedback({ meta: ["x"] }),
+    feedback({ meta: { "Bad-Key": "x" } }),
+    feedback({ meta: { v: "x".repeat(201) } }),
+    feedback({ meta: Object.fromEntries([...Array(17).keys()].map((i) => [`k${i}`, "v"])) }),
   ]) {
     assert.equal((await handle(signed(bad), env, NOW)).status, 400, JSON.stringify(bad).slice(0, 80));
   }
@@ -199,8 +216,22 @@ test("maintainers can triage feedback by status", async () => {
 // Same vector as backend/tests/unit/test_feedback_signing.py: the backend relay's
 // signature must be accepted byte for byte.
 test("accepts the backend relay's signature format (shared test vector)", async () => {
-  const raw = '{"id":"0b6e3c1e-4f0a-4d3e-9a51-2f7d8c9e1a10","category":"idea","text":"Add acct report cashflow","backend_version":"0.1.0"}';
-  const sig = "v1=3bfc120453f02108ddddf57ad1b877081b62bfa262d7264d030a479c3056ad9e";
+  const raw = '{"id":"0b6e3c1e-4f0a-4d3e-9a51-2f7d8c9e1a10","service":"backoffice","category":"idea","text":"Add acct report cashflow","meta":{"backend_version":"0.1.0"}}';
+  const sig = "v1=a379e0f9b2009f735a5828251f3bf9d0569de4e613709266e6717aa68ddacbc6";
   const res = await handle(signed(raw, { sig, ts: NOW }), env, NOW);
   assert.equal(res.status, 201);
+});
+
+test("a sender key only posts for the services it is scoped to", async () => {
+  const other = feedback({ service: "wallet-app" });
+  const res = await handle(signed(other), env, NOW); // co1 is scoped to backoffice
+  assert.equal(res.status, 403);
+  assert.match((await res.json()).detail, /may not post feedback for service 'wallet-app'/);
+  // A "*" sender may post for any service, and the read API filters by service.
+  assert.equal((await handle(signed(other, { sender: "co2", key: KEY_CO2 }), env, NOW)).status, 201);
+  assert.equal((await handle(signed(feedback()), env, NOW)).status, 201);
+  const wallet = await (await handle(admin("/v1/feedback?service=wallet-app"), env, NOW)).json();
+  assert.deepEqual(wallet.items.map((i) => i.service), ["wallet-app"]);
+  const all = await (await handle(admin("/v1/feedback"), env, NOW)).json();
+  assert.equal(all.items.length, 2);
 });

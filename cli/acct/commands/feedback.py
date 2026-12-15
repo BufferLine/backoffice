@@ -101,6 +101,7 @@ def send(
     typer.echo(f"  delivered:   {_describe(dest)}")
     typer.echo(f"  category:    {category}")
     typer.echo(f"  cli_version: {payload['cli_version']}")
+    typer.echo("  + added by the server: service 'backoffice', backend version")
     if command:
         typer.echo(f"  command:     {command}")
     typer.echo("  text:")

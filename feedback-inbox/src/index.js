@@ -1,5 +1,7 @@
-// Feedback inbox: a Cloudflare Worker that receives operator feedback from
-// backoffice deployments and stores it in D1 for the maintainers.
+// Feedback inbox: a Cloudflare Worker that receives user/operator feedback from
+// BufferLine services (backoffice and others) and stores it in D1 for the
+// maintainers. Each request names its service; each sender key is scoped to the
+// services it may post for.
 //
 // Write path (senders): POST /v1/feedback, signed per sender with HMAC-SHA256.
 // Read path (maintainers / their agent): GET /v1/feedback, GET|PATCH /v1/feedback/:id,
@@ -12,9 +14,14 @@ const HOUR = 3600;
 const STATUSES = ["open", "triaged", "done", "wontfix"];
 const CATEGORIES = ["bug", "idea", "question", "other"];
 const SENDER_ID = /^[A-Za-z0-9_.-]{1,64}$/;
+const SERVICE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-// Field limits mirror the backend relay's schema.
-const LIMITS = { text: 4000, command: 500, error_output: 4000, cli_version: 64, backend_version: 64 };
+// Optional free-text fields and their limits (characters).
+const LIMITS = { text: 4000, command: 500, error_output: 4000 };
+// meta: small string map for service-specific context (versions, platform, ...).
+const META_MAX_KEYS = 16;
+const META_KEY = /^[a-z0-9_]{1,40}$/;
+const META_VALUE_MAX = 200;
 
 export default {
   async fetch(request, env) {
@@ -69,7 +76,8 @@ async function receive(request, env, now, ip) {
   const sender = request.headers.get("X-Feedback-Sender") || "";
   const tsHeader = request.headers.get("X-Feedback-Timestamp") || "";
   const sigHeader = request.headers.get("X-Feedback-Signature") || "";
-  const key = SENDER_ID.test(sender) ? senderKeys(env)[sender] : undefined;
+  const entry = SENDER_ID.test(sender) ? senders(env)[sender] : undefined;
+  const key = entry && entry.key;
   const ts = /^\d{1,12}$/.test(tsHeader) ? Number(tsHeader) : NaN;
 
   // One generic 401 for every authentication failure, so a caller cannot probe
@@ -90,19 +98,23 @@ async function receive(request, env, now, ip) {
   }
   const problem = validate(body);
   if (problem) return json({ detail: problem }, 400);
+  if (!entry.services.includes("*") && !entry.services.includes(body.service)) {
+    return json({ detail: `Sender '${sender}' may not post feedback for service '${body.service}'` }, 403);
+  }
 
   const receivedAt = new Date(now * 1000).toISOString();
   // The sender generates the id, so a retried delivery is stored once.
   const res = await env.DB.prepare(
-    `INSERT INTO feedback (id, sender_id, category, text, command, error_output, cli_version,
-       backend_version, sent_at, received_at, source_ip, status)
+    `INSERT INTO feedback (id, service, sender_id, category, text, command, error_output, meta,
+       sent_at, received_at, source_ip, status)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open')
      ON CONFLICT(id) DO NOTHING`,
   )
     .bind(
-      body.id.toLowerCase(), sender, body.category, body.text,
-      body.command ?? null, body.error_output ?? null, body.cli_version ?? null,
-      body.backend_version ?? null, new Date(ts * 1000).toISOString(), receivedAt, ip,
+      body.id.toLowerCase(), body.service, sender, body.category, body.text,
+      body.command ?? null, body.error_output ?? null,
+      body.meta && Object.keys(body.meta).length ? JSON.stringify(body.meta) : null,
+      new Date(ts * 1000).toISOString(), receivedAt, ip,
     )
     .run();
   const created = (res.meta && res.meta.changes) > 0;
@@ -112,6 +124,9 @@ async function receive(request, env, now, ip) {
 function validate(body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return "Body must be a JSON object";
   if (typeof body.id !== "string" || !UUID.test(body.id)) return "id must be a UUID";
+  if (typeof body.service !== "string" || !SERVICE.test(body.service)) {
+    return "service must be a lowercase slug such as 'backoffice'";
+  }
   if (!CATEGORIES.includes(body.category)) return `category must be one of ${CATEGORIES.join(", ")}`;
   if (typeof body.text !== "string" || !body.text.trim()) return "text is required";
   for (const [field, max] of Object.entries(LIMITS)) {
@@ -119,6 +134,17 @@ function validate(body) {
     if (v === undefined || v === null) continue;
     if (typeof v !== "string") return `${field} must be a string`;
     if (v.length > max) return `${field} is longer than ${max} characters`;
+  }
+  if (body.meta !== undefined && body.meta !== null) {
+    if (typeof body.meta !== "object" || Array.isArray(body.meta)) return "meta must be an object of strings";
+    const entries = Object.entries(body.meta);
+    if (entries.length > META_MAX_KEYS) return `meta has more than ${META_MAX_KEYS} keys`;
+    for (const [k, v] of entries) {
+      if (!META_KEY.test(k)) return `meta key '${k.slice(0, 40)}' must match [a-z0-9_]{1,40}`;
+      if (typeof v !== "string" || v.length > META_VALUE_MAX) {
+        return `meta.${k} must be a string of at most ${META_VALUE_MAX} characters`;
+      }
+    }
   }
   return null;
 }
@@ -128,21 +154,33 @@ function validate(body) {
 async function list(url, env) {
   const status = url.searchParams.get("status");
   const sender = url.searchParams.get("sender");
+  const service = url.searchParams.get("service");
   const limit = Math.min(Math.max(intVar(url.searchParams.get("limit"), 50), 1), 200);
   if (status && !STATUSES.includes(status)) return json({ detail: `status must be one of ${STATUSES.join(", ")}` }, 400);
   const where = [];
   const args = [];
   if (status) { where.push("status = ?"); args.push(status); }
   if (sender) { where.push("sender_id = ?"); args.push(sender); }
+  if (service) { where.push("service = ?"); args.push(service); }
   const sql = `SELECT * FROM feedback ${where.length ? "WHERE " + where.join(" AND ") : ""}
                ORDER BY received_at DESC LIMIT ?`;
   const { results } = await env.DB.prepare(sql).bind(...args, limit).all();
-  return json({ items: results || [] });
+  return json({ items: (results || []).map(present) });
 }
 
 async function getOne(id, env) {
   const row = await env.DB.prepare("SELECT * FROM feedback WHERE id = ?").bind(id.toLowerCase()).first();
-  return row ? json(row) : json({ detail: "Not found" }, 404);
+  return row ? json(present(row)) : json({ detail: "Not found" }, 404);
+}
+
+function present(row) {
+  let meta = null;
+  try {
+    meta = row.meta ? JSON.parse(row.meta) : null;
+  } catch {
+    meta = null;
+  }
+  return { ...row, meta };
 }
 
 async function update(id, request, env, now) {
@@ -200,16 +238,23 @@ export async function hit(db, bucket, limit, windowSeconds, now) {
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
-function senderKeys(env) {
-  // SENDER_KEYS is a Worker secret: {"sender-id": "key", ...}. Revoking a sender
-  // means removing its entry and re-putting the secret.
+function senders(env) {
+  // SENDER_KEYS is a Worker secret:
+  //   {"<sender-id>": {"key": "<32+ chars>", "services": ["backoffice"]}, ...}
+  // "services": ["*"] lets a sender post for any service. Revoking a sender means
+  // removing its entry and re-putting the secret. Malformed entries are ignored.
   try {
     const parsed = JSON.parse(env.SENDER_KEYS || "{}");
-    const keys = {};
-    for (const [id, key] of Object.entries(parsed)) {
-      if (SENDER_ID.test(id) && typeof key === "string" && key.length >= 32) keys[id] = key;
+    const out = {};
+    for (const [id, e] of Object.entries(parsed)) {
+      if (!SENDER_ID.test(id) || !e || typeof e !== "object") continue;
+      if (typeof e.key !== "string" || e.key.length < 32) continue;
+      const services = Array.isArray(e.services)
+        ? e.services.filter((x) => x === "*" || (typeof x === "string" && SERVICE.test(x)))
+        : [];
+      if (services.length) out[id] = { key: e.key, services };
     }
-    return keys;
+    return out;
   } catch {
     return {};
   }

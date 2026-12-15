@@ -1,4 +1,4 @@
-"""Forward operator feedback to the maintainers' feedback inbox.
+"""Forward operator feedback to the BufferLine feedback inbox (shared by all services).
 
 The request is signed with this deployment's sender key (HMAC-SHA256 over
 "<unix timestamp>.<raw body>"), so the inbox can tell senders apart, rate-limit
@@ -34,11 +34,18 @@ def sign(key: str, timestamp: int, body: bytes) -> str:
     return "v1=" + mac.hexdigest()
 
 
+SERVICE = "backoffice"  # this service's name in the shared BufferLine feedback inbox
+
+
 def build_payload(feedback_id: uuid.UUID, data: dict[str, Any]) -> dict[str, Any]:
-    payload = {"id": str(feedback_id), "backend_version": backend_version()}
-    for field in ("category", "text", "command", "error_output", "cli_version"):
+    payload: dict[str, Any] = {"id": str(feedback_id), "service": SERVICE}
+    for field in ("category", "text", "command", "error_output"):
         if data.get(field) is not None:
             payload[field] = data[field]
+    meta = {"backend_version": backend_version()}
+    if data.get("cli_version"):
+        meta["cli_version"] = data["cli_version"]
+    payload["meta"] = meta
     return payload
 
 
