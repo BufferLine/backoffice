@@ -54,6 +54,7 @@ scripts/                  # Dev/test/deploy scripts
 - **Evidence-first**: every financial action produces proof (PDF, receipt, tx hash)
 - **Loan module**: director/shareholder loan ledger with agreement/statement/discharge PDF lifecycle
 - **Account classification**: asset/liability/equity/revenue/expense with debit-normal/credit-normal balance
+- **Multi-company**: every financial table is `CompanyScoped` (`company_id` + Postgres RLS); shared tables are listed in `app.tenancy.GLOBAL_TABLES`. New tables must be one or the other ([docs/multi-company.md](docs/multi-company.md))
 
 ## Git Workflow
 
@@ -85,6 +86,7 @@ scripts/                  # Dev/test/deploy scripts
 | CLI guide | [docs/cli-guide.md](docs/cli-guide.md) |
 | Onboarding | [docs/onboarding.md](docs/onboarding.md) |
 | Integrations | [docs/integrations.md](docs/integrations.md) |
+| Several companies | [docs/multi-company.md](docs/multi-company.md) |
 | Server setup | [docs/server-setup.md](docs/server-setup.md) |
 | Upgrading | [docs/upgrading.md](docs/upgrading.md) |
 | Roadmap | [ROADMAP.md](ROADMAP.md) |

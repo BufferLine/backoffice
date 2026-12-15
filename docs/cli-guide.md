@@ -83,6 +83,21 @@ Named profiles are stored in `~/.acct/profiles/<name>.json`. Logging a profile i
 different server than the one it already uses is refused; use another profile, or pass
 `--replace` to repoint it. `acct whoami` prints the active profile and server on stderr.
 
+### Companies (`--company`, `ACCT_COMPANY`)
+
+When you belong to one company, there is nothing to choose. With several, name the
+company on each command or set a default per profile:
+
+```bash
+acct company list                   # your companies and roles (* = chosen)
+acct --company co3 invoice list     # or: export ACCT_COMPANY=co3
+acct company use co3                # default for this profile; --clear to forget
+acct company current
+```
+
+Changes print `[company: CODE]` on stderr when a company was chosen. Group administrators
+also run `acct company create|update|add-member`. See [multi-company.md](multi-company.md).
+
 ### `acct whoami`
 
 Show the current logged-in user.

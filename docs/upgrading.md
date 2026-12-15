@@ -1,5 +1,19 @@
 # Upgrading
 
+## Several companies (multi-company)
+
+**Breaking changes (API)**: a user who belongs to several companies must send
+`X-Company` (CLI: `--company`); access tokens no longer embed permissions; `/api/users`
+lists the current company's members only; `/api/changelog` needs the read permission of the
+record type. A system with one company and its users see no difference.
+
+Run `alembic upgrade head`: the existing data becomes the group's first company, and
+superadmins become group administrators. The database user running the migration needs
+`CREATEROLE` (see [multi-company.md](multi-company.md#database-role)). If the server has
+integration credentials, set `INTEGRATIONS_COMPANY` to the first company's code before you
+add a second company. Full details, and how to replace one-deployment-per-entity setups:
+[multi-company.md](multi-company.md#upgrading).
+
 ## v0.2.0 — Payment Allocations & Loans
 
 **Breaking changes**: None. Fully backward compatible.
