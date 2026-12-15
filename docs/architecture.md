@@ -27,7 +27,7 @@ System design, data model, and key subsystems.
                     │   FastAPI Backend   │
                     │                    │
                     │  ┌──────────────┐  │
-                    │  │  API Layer   │  │  ~152 endpoints
+                    │  │  API Layer   │  │  ~170 endpoints
                     │  │  (RBAC)      │  │
                     │  └──────┬───────┘  │
                     │  ┌──────▼───────┐  │
@@ -46,7 +46,7 @@ System design, data model, and key subsystems.
    ┌──────────▼──────────┐       ┌────────────▼──────────┐
    │    PostgreSQL 16     │       │   Object Storage       │
    │  (Supabase / local)  │       │  (R2 / MinIO)          │
-   │   37 tables          │       │  PDFs, receipts,       │
+   │   39 tables          │       │  PDFs, receipts,       │
    └─────────────────────┘       │  export ZIPs           │
                                   └────────────────────────┘
 ```
@@ -63,8 +63,8 @@ Key modules:
 
 | Module | Description |
 |--------|-------------|
-| `api/` | REST endpoints with RBAC decorators (~152 endpoints) |
-| `models/` | SQLAlchemy models (37 tables) |
+| `api/` | REST endpoints with RBAC decorators (~170 endpoints) |
+| `models/` | SQLAlchemy models (39 tables) |
 | `schemas/` | Pydantic request/response schemas |
 | `services/` | Business logic (invoice, payroll, export, etc.) |
 | `state_machines/` | Transition validation (draft → issued → paid) |
@@ -90,7 +90,7 @@ Next.js 16.2.0 + TypeScript + Tailwind. Thin dashboard: list, detail, approve, a
 
 ## Data Model
 
-37 tables grouped by domain.
+39 tables grouped by domain.
 
 ### Identity & Config
 
@@ -103,6 +103,8 @@ Next.js 16.2.0 + TypeScript + Tailwind. Thin dashboard: list, detail, approve, a
 | `role_permissions` | Join table: roles ↔ permissions |
 | `user_roles` | Membership: a user's role in one company |
 | `api_tokens` | Long-lived API tokens for CLI/agent access |
+| `api_token_companies` | Each token's company filter |
+| `companies` | The group's companies (legal entities): code, name, active |
 | `company_settings` | Company profile, branding, GST, bank details (one row per company) |
 | `currencies` | Supported currencies with symbol and precision |
 | `setup_tokens` | One-time setup URLs (expire after 1 hour) |

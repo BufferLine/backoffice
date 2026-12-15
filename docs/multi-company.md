@@ -18,8 +18,9 @@ A system with one company works as before: nobody has to choose a company.
 
 API: header `X-Company: <code or id>`.
 
-- Header present: the user must be a member of that (active) company, else 403
-  `No access to company '...'` — the same answer whether it exists or not.
+- Header present: the user must be a member of that company, else 403
+  `No access to company '...'` — the same answer whether it exists or not. A member whose
+  company is inactive gets 403 `Company '...' is inactive: ...` instead.
 - Header absent and the user belongs to one company: that company.
 - Header absent and several companies: 400 listing the user's company codes.
 
@@ -59,7 +60,8 @@ acct user grant --email a@x.com --role viewer    # another role here
 acct user revoke --email a@x.com                 # leaves this company (all roles here)
 ```
 
-- A new user always joins with a role. Someone who already has an account (in another
+- A new user a company admin invites always joins with a role (group administrators may
+  create one without, and add the role later). Someone who already has an account (in another
   company, or in none) is added by a group administrator (`acct company add-member`);
   others get 409 for their email and 404 for their id. A 409 does tell a company admin that
   the email has an account somewhere in the group; it says nothing about where or what.

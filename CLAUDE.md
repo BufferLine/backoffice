@@ -29,8 +29,8 @@ See [docs/testing.md](docs/testing.md) for test tiers, writing guide, and pre-PR
 
 ```
 backend/app/              # Python FastAPI + SQLAlchemy
-  api/                    # REST endpoints (~146 endpoints)
-  models/                 # SQLAlchemy models (37 tables)
+  api/                    # REST endpoints (~170 endpoints)
+  models/                 # SQLAlchemy models (39 tables)
   schemas/                # Pydantic request/response schemas
   services/               # Business logic
   state_machines/         # Invoice, payroll, expense state transitions
