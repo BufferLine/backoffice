@@ -7,6 +7,7 @@ from acct.commands import account, transaction, commitment
 from acct.commands import payment_method
 from acct.commands import integration, loan
 from acct.commands import journal, report, fx, ledger
+from acct.commands import company
 from acct.api_client import api_post
 from acct import config
 from acct.config import save_credentials
@@ -25,9 +26,15 @@ def _select_profile(
         None, "--profile", "-p", envvar="ACCT_PROFILE",
         help="Credentials profile, e.g. 'local' for a dev server. Default: the 'default' profile.",
     ),
+    company_code: Optional[str] = typer.Option(
+        None, "--company", envvar="ACCT_COMPANY",
+        help="Company (legal entity) code to act for. Only needed when you belong to several; "
+             "default: the profile's 'acct company use' choice.",
+    ),
 ) -> None:
     try:
         config.set_profile(profile)
+        config.set_company(company_code)
     except config.ProfileError as e:
         print_error(str(e))
         raise typer.Exit(2)
@@ -64,6 +71,7 @@ app.add_typer(journal.app, name="journal")
 app.add_typer(report.app, name="report")
 app.add_typer(fx.app, name="fx")
 app.add_typer(ledger.app, name="ledger")
+app.add_typer(company.app, name="company")
 
 
 AGENT_GUIDE = """
@@ -71,6 +79,21 @@ AGENT_GUIDE = """
 
 You are operating a Singapore-based backoffice system for invoicing, payroll,
 expenses, payments, and double-entry bookkeeping.
+
+## Companies (legal entities)
+
+One system can hold several companies of a group; every record belongs to one of them.
+
+  acct company list                            # Companies you belong to, and your roles
+  acct company current                         # The company commands act for right now
+
+- If you belong to ONE company, nothing to choose: every command acts for it.
+- If you belong to SEVERAL, each command must say which one: pass --company CODE
+  (acct --company co3 invoice list), or set a default with acct company use CODE.
+  Changes print "[company: CODE]" on stderr: check it before you go on.
+- Never copy UUIDs (accounts, clients...) from one company into another: they are
+  different books. Keep your notes per company.
+- Group administrators add companies at runtime: acct company create --code co9 --name "..."
 
 ## How this system works
 
@@ -137,6 +160,7 @@ Over time you should need to ask less and less.
   Expenses:     acct expense create|list|confirm|reimburse
   Payments:     acct payment record|receive-crypto|list|link
   Ledger:       acct ledger show|set
+  Companies:    acct company list|current|use|create|update|add-member
   FX:           acct fx record|list|show
   Accounts:     acct account create|list|balance
 

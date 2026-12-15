@@ -1,0 +1,106 @@
+from typing import Optional
+
+import typer
+
+from acct import config
+from acct.api_client import api_get, api_patch, api_post
+from acct.formatters import print_error, print_json, print_success, print_table
+
+app = typer.Typer(help="Companies (legal entities) of the group, and which one commands act for")
+
+
+def _companies() -> list[dict]:
+    return api_get("/api/companies")
+
+
+@app.command("list")
+def list_companies() -> None:
+    """Companies you belong to (group administrators also see the others)."""
+    chosen = config.current_company()
+    rows = []
+    for c in _companies():
+        mark = "*" if c["code"] == chosen else " "
+        roles = ", ".join(c["roles"]) or "-  (not a member)"
+        rows.append([mark, c["code"], c["name"], roles, "yes" if c["is_active"] else "no"])
+    print_table("Companies", ["", "Code", "Name", "Your roles", "Active"], rows)
+    if chosen is None and sum(1 for r in rows if not r[3].startswith("-")) > 1:
+        typer.echo("You belong to several companies: pass --company CODE, or run 'acct company use CODE'.")
+
+
+@app.command()
+def current() -> None:
+    """The company commands act for now (from --company, ACCT_COMPANY, 'company use', or your only one)."""
+    print_json(api_get("/api/companies/current"))
+
+
+@app.command()
+def use(
+    code: Optional[str] = typer.Argument(None, help="Company code; omit with --clear"),
+    clear: bool = typer.Option(False, "--clear", help="Forget the chosen company"),
+) -> None:
+    """Make this profile act for one company by default."""
+    if clear or not code:
+        if not clear:
+            print_error("Give a company code, or --clear")
+            raise typer.Exit(2)
+        config.save_default_company(None)
+        print_success(f"Profile '{config.current_profile()}' no longer has a default company")
+        return
+    code = code.strip().lower()
+    match = next((c for c in _companies() if c["code"] == code), None)
+    if match is None or not match["roles"]:
+        print_error(f"You are not a member of company '{code}'. See: acct company list")
+        raise typer.Exit(1)
+    try:
+        config.save_default_company(code)
+    except config.ProfileError as e:
+        print_error(str(e))
+        raise typer.Exit(2)
+    print_success(f"Profile '{config.current_profile()}' now acts for {code} ({match['name']})")
+
+
+@app.command()
+def create(
+    code: str = typer.Option(..., "--code", help="Short handle, e.g. co9 (lowercase letters, digits, '-')"),
+    name: str = typer.Option(..., "--name", help="Display name"),
+    legal_name: Optional[str] = typer.Option(None, "--legal-name", help="Legal name on documents (default: --name)"),
+    uen: Optional[str] = typer.Option(None, "--uen"),
+    jurisdiction: str = typer.Option("SG", "--jurisdiction"),
+    currency: Optional[str] = typer.Option(None, "--currency", help="Default currency, e.g. SGD"),
+) -> None:
+    """Create a company (group administrators). You become its superadmin."""
+    data = api_post("/api/companies", json_data={
+        "code": code, "name": name, "legal_name": legal_name, "uen": uen,
+        "jurisdiction": jurisdiction, "default_currency": currency,
+    })
+    print_success(f"Company {data['code']} created ({data['name']})")
+    typer.echo(f"Act for it with: acct --company {data['code']} ...  or  acct company use {data['code']}")
+
+
+@app.command()
+def update(
+    code: str = typer.Argument(..., help="Company code"),
+    name: Optional[str] = typer.Option(None, "--name"),
+    active: Optional[bool] = typer.Option(None, "--active/--inactive", help="Deactivate: no one can act for it"),
+) -> None:
+    """Rename, deactivate or reactivate a company (group administrators)."""
+    body = {k: v for k, v in {"name": name, "is_active": active}.items() if v is not None}
+    if not body:
+        print_error("Nothing to change: pass --name or --active/--inactive")
+        raise typer.Exit(2)
+    data = api_patch(f"/api/companies/{code}", body)
+    print_success(f"Company {data['code']}: {data['name']} (active: {data['is_active']})")
+
+
+@app.command("add-member")
+def add_member(
+    code: str = typer.Argument(..., help="Company code"),
+    email: str = typer.Option(..., "--email", help="An existing user's email (yours included)"),
+    role: str = typer.Option(..., "--role", help="Role name, e.g. accountant, viewer, admin, superadmin"),
+) -> None:
+    """Give an existing user a role in a company (group administrators).
+
+    Company admins can add people to their own company through POST /api/users/invite.
+    """
+    api_post(f"/api/companies/{code}/members", json_data={"email": email, "role": role})
+    print_success(f"{email} is now {role} in {code}")

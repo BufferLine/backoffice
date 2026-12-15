@@ -1,0 +1,111 @@
+"""Choosing the company (legal entity) commands act for."""
+import json
+from unittest.mock import patch
+
+import pytest
+
+import acct.api_client as api_client
+import acct.config as config
+from acct.main import app
+
+SERVER = "https://backoffice.example.com"
+COMPANIES = [
+    {"code": "co1", "name": "Alpha", "roles": ["accountant"], "is_active": True},
+    {"code": "co3", "name": "Gamma", "roles": ["viewer"], "is_active": True},
+    {"code": "co9", "name": "Not mine", "roles": [], "is_active": True},
+]
+
+
+@pytest.fixture(autouse=True)
+def _isolated(mock_credentials, monkeypatch):
+    monkeypatch.delenv("ACCT_PROFILE", raising=False)
+    monkeypatch.delenv("ACCT_COMPANY", raising=False)
+    monkeypatch.setattr(config, "_active_profile", None)
+    monkeypatch.setattr(config, "_active_company", None)
+    monkeypatch.setattr(api_client, "_announced", False)
+    config.save_credentials("tok", SERVER)
+    yield mock_credentials
+
+
+def _saved():
+    return json.loads(config.credentials_file().read_text())
+
+
+def test_no_company_chosen_sends_no_header():
+    # One company: the server picks it; nothing to configure.
+    assert config.current_company() is None
+    assert "X-Company" not in api_client.get_client().headers
+
+
+def test_company_option_sets_the_header(runner):
+    with patch("acct.commands.company.api_get", return_value={"code": "co3"}) as get:
+        def check(path):
+            assert api_client.get_client().headers["X-Company"] == "co3"
+            return {"code": "co3"}
+        get.side_effect = check
+        result = runner.invoke(app, ["--company", "CO3", "company", "current"])
+    assert result.exit_code == 0, result.output
+
+
+def test_env_variable_selects_the_company(monkeypatch):
+    monkeypatch.setenv("ACCT_COMPANY", "co1")
+    assert api_client.get_client().headers["X-Company"] == "co1"
+
+
+def test_use_saves_a_default_for_the_profile(runner):
+    with patch("acct.commands.company.api_get", return_value=COMPANIES):
+        result = runner.invoke(app, ["company", "use", "co3"])
+    assert result.exit_code == 0, result.output
+    assert _saved()["company"] == "co3"
+    assert api_client.get_client().headers["X-Company"] == "co3"
+
+    # Logging in again to the same server keeps it; another server forgets it.
+    config.save_credentials("tok2", SERVER)
+    assert config.current_company() == "co3"
+    config.save_credentials("tok3", "http://localhost:8000")
+    assert config.current_company() is None
+
+
+def test_use_refuses_a_company_you_do_not_belong_to(runner):
+    with patch("acct.commands.company.api_get", return_value=COMPANIES):
+        result = runner.invoke(app, ["company", "use", "co9"])
+    assert result.exit_code == 1
+    assert "company" not in _saved()
+
+
+def test_use_clear_forgets_the_default(runner):
+    config.save_default_company("co1")
+    result = runner.invoke(app, ["company", "use", "--clear"])
+    assert result.exit_code == 0, result.output
+    assert config.current_company() is None
+
+
+def test_invalid_company_code_is_rejected(runner):
+    result = runner.invoke(app, ["--company", "co 3!", "company", "current"])
+    assert result.exit_code == 2
+
+
+def test_changes_name_the_company_on_stderr(capsys):
+    config.set_company("co1")
+
+    class _Resp:
+        status_code = 200
+
+    class _Client:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def post(self, path, **kw):
+            return _Resp()
+
+        def get(self, path, **kw):
+            return _Resp()
+
+    with patch("acct.api_client.get_client", return_value=_Client()):
+        api_client._request("get", "/api/clients")
+        assert "[company: co1]" not in capsys.readouterr().err
+        api_client._request("post", "/api/clients")
+        assert "[company: co1]" in capsys.readouterr().err

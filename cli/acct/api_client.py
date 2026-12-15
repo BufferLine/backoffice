@@ -2,7 +2,9 @@ import os
 
 import httpx
 import typer
-from acct.config import get_api_url, get_refresh_token, get_token, update_token
+from acct.config import current_company, get_api_url, get_refresh_token, get_token, update_token
+
+_announced = False
 
 
 def get_client() -> httpx.Client:
@@ -10,7 +12,19 @@ def get_client() -> httpx.Client:
     headers = {}
     if token:
         headers["Authorization"] = f"Bearer {token}"
+    company = current_company()
+    if company:
+        headers["X-Company"] = company
     return httpx.Client(base_url=get_api_url(), headers=headers, timeout=30.0)
+
+
+def _announce_company(method: str) -> None:
+    """Say which company a change goes to, when one was chosen (several companies)."""
+    global _announced
+    company = current_company()
+    if company and method != "get" and not _announced:
+        typer.echo(f"[company: {company}]", err=True)
+        _announced = True
 
 
 def _try_refresh() -> bool:
@@ -32,6 +46,7 @@ def _try_refresh() -> bool:
 
 def _request(method: str, path: str, **kwargs) -> httpx.Response:
     """Make a request, auto-refreshing the token on 401."""
+    _announce_company(method)
     with get_client() as client:
         resp = getattr(client, method)(path, **kwargs)
     if resp.status_code == 401 and _try_refresh():
