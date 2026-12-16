@@ -172,6 +172,8 @@ app user only.
 
 ### Restoring a backup
 
+`scripts/restore.sh` does all of this ([backup.md](backup.md#restore)). By hand:
+
 A dump holds the policies and grants but not the role, which is cluster-wide. Restored onto
 a server where `backoffice_tenant` does not exist yet, they are dropped (with "role does
 not exist" errors that `pg_restore` reports and then ignores), and the app refuses to start:

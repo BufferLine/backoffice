@@ -18,7 +18,9 @@
 |--------|-------------|
 | `setup-production.sh` | One-time server setup (venv, deps, CLI, migrations, service) |
 | `install-service.sh` | Generate and install macOS launchd service plist |
-| `update.sh` | Pull latest code, install deps, run migrations, restart service |
+| `update.sh` | Pull latest code, install deps, back up, run migrations, restart service |
+| `backup.sh` | Back up the database: encrypted dump, kept locally and uploaded off-site ([guide](../docs/backup.md)) |
+| `restore.sh` | Restore a backup into an empty database and re-apply company isolation |
 
 ## Environment Variables
 

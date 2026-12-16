@@ -19,6 +19,7 @@ Traffic never touches your server's public ports. Cloudflare Tunnel creates an o
 - [Cloudflare account](https://cloudflare.com) with a domain
 - [Supabase](https://supabase.com) account (managed PostgreSQL) — or self-host PostgreSQL
 - [Cloudflare R2](https://developers.cloudflare.com/r2/) bucket (S3-compatible object storage)
+- PostgreSQL client tools (`pg_dump`, at the server's major version or newer) and [age](https://age-encryption.org), for backups
 
 ---
 
@@ -205,6 +206,14 @@ Follow the [Onboarding guide](onboarding.md) to complete setup.
 
 ---
 
+## Backups
+
+Set up daily, encrypted, off-site backups before you enter real data: [backup.md](backup.md).
+`scripts/backup.sh` backs up, and `scripts/restore.sh` restores into an empty database. Use a
+separate bucket and key for backups, not the app's `S3_ACCESS_KEY`.
+
+---
+
 ## 9. Updating
 
 ```bash
@@ -214,12 +223,14 @@ scripts/update.sh
 This script:
 1. Pulls latest code from `main`
 2. Installs updated backend dependencies
-3. Stops the launchd service, then runs Alembic migrations (a running server would hold
+3. Backs up the database with `scripts/backup.sh`. If the backup fails, the update stops
+   with nothing changed
+4. Stops the launchd service, then runs Alembic migrations (a running server would hold
    locks the migration needs; if the migration fails, the service stays stopped and the
    script says so)
-4. Starts the launchd service
+5. Starts the launchd service
 
-Back up the database first. With Docker (section 6), stop the backend container before
+With Docker (section 6), back up with `scripts/backup.sh` and stop the backend container before
 migrating: `docker compose -f docker-compose.production.yml stop backend`.
 
 ---

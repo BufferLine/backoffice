@@ -1,5 +1,11 @@
 # Upgrading
 
+Every upgrade: back up first. `scripts/update.sh` now stops the service, runs
+`scripts/backup.sh`, and only then pulls and migrates; if the backup fails, nothing changes. So it
+needs the PostgreSQL client tools (`pg_dump`, [backup.md](backup.md)). A backup restores with
+`scripts/restore.sh`. The update that brings in these scripts still runs the old `update.sh`,
+which takes no backup, so back up by hand before that one (`pg_dump`, below).
+
 ## Several companies (multi-company)
 
 **Breaking changes (API)**: a user who belongs to several companies must send
@@ -16,7 +22,7 @@ A password reset or change signs the account out everywhere (`POST /api/auth/pas
 work in a system with one company is unchanged: nobody has to choose a company.
 
 Stop the server and back up the database, then run `alembic upgrade head` and start the
-new version (`scripts/update.sh` does the stop, migrate, start). The existing data becomes the group's first company, and
+new version (`scripts/update.sh` does the backup, stop, migrate, start). The existing data becomes the group's first company, and
 superadmins become group administrators. The database user running the migration needs
 `CREATEROLE` (see [multi-company.md](multi-company.md#database-role)). Integration
 credentials stay with the first company unless `INTEGRATIONS_COMPANY` names another. Full

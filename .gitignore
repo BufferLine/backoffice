@@ -50,3 +50,6 @@ account-settings-validation.png
 settings-impl.png
 
 *.omc*
+# Backups (scripts/backup.sh) and their settings
+backups/
+.env.backup
