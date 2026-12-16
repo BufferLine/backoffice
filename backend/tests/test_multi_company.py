@@ -516,8 +516,9 @@ async def test_startup_check_finds_a_table_without_isolation():
     async with test_engine.connect() as conn:
         assert await missing_isolation(conn, tables) == []
         await conn.execute(text('DROP POLICY company_isolation ON "clients"'))
+        await conn.execute(text('REVOKE ALL ON "invoices" FROM backoffice_tenant'))  # a --no-privileges restore
         try:
-            assert await missing_isolation(conn, tables) == ["clients"]
+            assert await missing_isolation(conn, tables) == ["clients", "invoices (grants)"]
         finally:
             await conn.rollback()
 
@@ -568,3 +569,47 @@ async def _can_sign_in(email: str, password: str) -> bool:
 
     async with ApiSessionLocal() as s:
         return await authenticate_user(s, email, password) is not None
+
+
+@pytest.mark.asyncio
+async def test_password_reset_and_change_end_older_sessions(client: AsyncClient):
+    """Whoever knew an account's old password keeps no session or token after a reset."""
+    from app.services.auth import create_api_token, create_refresh_token
+
+    group = ctx["group"]
+    email = f"reset-{uuid.uuid4().hex[:6]}@test.com"
+    resp = await client.post(f"/api/companies/{ctx['a']}/members",
+                             json={"email": email, "role": "viewer", "name": "R", "password": "OldPassw0rd1"},
+                             headers=group)
+    assert resp.status_code == 200, resp.text
+    async with ApiSessionLocal() as s:
+        user = (await s.execute(select(User).where(User.email == email))).scalar_one()
+        old_api_token, _ = await create_api_token(s, user.id, "kept", [uuid.UUID(ctx[f"{ctx['a']}_id"])])
+        await s.commit()
+    old_access, old_refresh = _bearer(user.id), create_refresh_token(user.id)
+    assert (await client.get("/api/auth/me", headers=old_access)).status_code == 200
+    assert (await client.get("/api/auth/me", headers={"Authorization": f"Bearer {old_api_token}"})).status_code == 200
+
+    # A reset applies even for an existing member, and ends every older session.
+    resp = await client.post(f"/api/companies/{ctx['a']}/members", headers=group, json={
+        "email": email, "role": "viewer", "reset_password": True, "password": "NewPassw0rd1"})
+    assert resp.status_code == 200, resp.text
+    assert (await client.get("/api/auth/me", headers=old_access)).status_code == 401
+    assert (await client.get("/api/auth/me", headers={"Authorization": f"Bearer {old_api_token}"})).status_code == 401
+    assert (await client.post("/api/auth/refresh", json={"refresh_token": old_refresh})).status_code == 401
+    assert await _can_sign_in(email, "NewPassw0rd1") and not await _can_sign_in(email, "OldPassw0rd1")
+
+    # The person then changes it themselves: the reset-era session ends too.
+    async with ApiSessionLocal() as s:
+        version = (await s.execute(select(User.token_version).where(User.email == email))).scalar_one()
+    from app.services.auth import create_access_token
+    current = {"Authorization": f"Bearer {create_access_token(user.id, version)}"}
+    resp = await client.post("/api/auth/password", headers=current,
+                             json={"current_password": "wrong", "new_password": "Another1Passw0rd"})
+    assert resp.status_code == 401
+    resp = await client.post("/api/auth/password", headers=current,
+                             json={"current_password": "NewPassw0rd1", "new_password": "Another1Passw0rd"})
+    assert resp.status_code == 200, resp.text
+    assert (await client.get("/api/auth/me", headers=current)).status_code == 401
+    fresh = {"Authorization": f"Bearer {resp.json()['access_token']}"}
+    assert (await client.get("/api/auth/me", headers=fresh)).status_code == 200

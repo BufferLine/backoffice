@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import bcrypt
 from jose import JWTError, jwt
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -28,31 +28,48 @@ def verify_password(plain: str, hashed: str) -> bool:
 
 # --- JWT helpers ---
 
-def create_access_token(user_id: uuid.UUID) -> str:
+def create_access_token(user_id: uuid.UUID, version: int = 0) -> str:
     """Identity only: permissions depend on the company a request acts for, so they are
-    loaded per request (app.api.deps) instead of being frozen into the token."""
+    loaded per request (app.api.deps) instead of being frozen into the token.
+    ``version``: the user's token_version; the token stops working once it changes."""
     expire = datetime.now(timezone.utc) + timedelta(
         minutes=settings.JWT_ACCESS_TOKEN_EXPIRE_MINUTES
     )
     payload = {
         "sub": str(user_id),
         "type": "access",
+        "tv": version,
         "exp": expire,
     }
     return jwt.encode(payload, settings.JWT_SECRET, algorithm=ALGORITHM)
 
 
-def create_refresh_token(user_id: uuid.UUID) -> str:
+def create_refresh_token(user_id: uuid.UUID, version: int = 0) -> str:
     expire = datetime.now(timezone.utc) + timedelta(
         days=settings.JWT_REFRESH_TOKEN_EXPIRE_DAYS
     )
     payload = {
         "sub": str(user_id),
         "type": "refresh",
+        "tv": version,
         "jti": str(uuid.uuid4()),
         "exp": expire,
     }
     return jwt.encode(payload, settings.JWT_SECRET, algorithm=ALGORITHM)
+
+
+def token_is_current(payload: dict, user) -> bool:
+    """False for a token issued before the user's password was reset or changed."""
+    return payload.get("tv", 0) == user.token_version
+
+
+async def end_sessions(db: AsyncSession, user) -> None:
+    """Sign the user out everywhere: older access/refresh tokens and every API token stop working."""
+    user.token_version = (user.token_version or 0) + 1
+    await db.execute(
+        update(ApiToken).where(ApiToken.user_id == user.id, ApiToken.revoked_at.is_(None))
+        .values(revoked_at=datetime.now(timezone.utc))
+    )
 
 
 def verify_token(token: str) -> dict:
@@ -289,7 +306,7 @@ async def seed_roles(db: AsyncSession, permissions_map: dict[str, Permission]) -
 
 async def create_superadmin(db: AsyncSession, email: str, password: str, company_id: uuid.UUID) -> None:
     """Create a group admin who is superadmin of ``company_id``, if the email is new."""
-    result = await db.execute(select(User).where(User.email == email))
+    result = await db.execute(select(User).where(func.lower(User.email) == email.strip().lower()))
     if result.scalar_one_or_none() is not None:
         return
 

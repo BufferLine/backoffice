@@ -217,7 +217,7 @@ async def setup_complete(
 
     # Create the admin user
     user = User(
-        email=body.email,
+        email=body.email.strip().lower(),
         name=body.name,
         password_hash=hash_password(body.password),
         is_active=True,
@@ -234,8 +234,8 @@ async def setup_complete(
     await db.flush()
 
     # Generate tokens for auto-login
-    access_token = create_access_token(user.id)
-    refresh_token = create_refresh_token(user.id)
+    access_token = create_access_token(user.id, user.token_version or 0)
+    refresh_token = create_refresh_token(user.id, user.token_version or 0)
 
     return LoginResponse(
         access_token=access_token,

@@ -10,10 +10,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.models.company import Company
 from app.models.user import Role, User
-from app.services.auth import api_token_company_ids, verify_api_token, verify_token
+from app.services.auth import api_token_company_ids, token_is_current, verify_api_token, verify_token
 from app.services.company import (
     CompanyAccessError,
     CompanySelectionRequired,
+    get_company,
     resolve_membership,
 )
 from app.tenancy import set_company_context
@@ -82,6 +83,7 @@ async def get_identity(
     token = credentials.credentials
     token_companies = None
     # Distinguish JWT (three dot-separated segments) from opaque API tokens.
+    payload: dict | None = None
     if token.count(".") == 2:
         try:
             payload = verify_token(token)
@@ -100,6 +102,8 @@ async def get_identity(
     user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
     if user is None or not user.is_active:
         raise _unauthorized("User not found or inactive")
+    if payload is not None and not token_is_current(payload, user):
+        raise _unauthorized("Session ended (password changed or reset); log in again")
     return AuthenticatedUser(user=user, permissions=[], token_companies=token_companies)
 
 
@@ -111,7 +115,8 @@ async def _with_company(
         membership = await resolve_membership(db, identity.id, requested, identity.token_companies)
     except CompanyAccessError as e:
         detail = str(e)
-        if identity.is_group_admin and requested and detail.startswith("No access to company"):
+        if (identity.is_group_admin and requested and detail.startswith("No access to company")
+                and await get_company(db, requested) is not None):
             detail += (" (as a group administrator, you can add yourself: "
                        f"acct company add-member {requested} --email {identity.email} --role superadmin)")
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)

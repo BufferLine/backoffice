@@ -22,7 +22,7 @@ from app.schemas.user import (
     UserUpdate,
 )
 from app.services.audit import AuditService
-from app.services.auth import hash_password
+from app.services.auth import end_sessions, hash_password
 from app.tenancy import set_company_context
 from app.services.company import find_user_by_email, grant_role, member_company_ids, revoke_role, roles_in_company
 
@@ -178,6 +178,8 @@ async def update_user(
                    "remove their roles here instead, or ask a group administrator",
         )
     if body.is_active is not None:
+        if user.is_active and not body.is_active:
+            await end_sessions(db, user)  # also on reactivation, old sessions stay ended
         user.is_active = body.is_active
     if body.name is not None:
         user.name = body.name
@@ -208,12 +210,23 @@ async def assign_role(
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> UserResponse:
     """Give a member of this company another role. Bringing in someone who is not a member
-    (of other companies, or of none) is for group admins."""
+    is add-member's job (a group admin, who is shown whose account it is first)."""
     user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
     memberships = await member_company_ids(db, user_id) if user is not None else set()
-    # Not a member here: as if they did not exist, unless a group admin asks.
-    if user is None or (current_user.company_id not in memberships and not current_user.is_group_admin):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if user is None or current_user.company_id not in memberships:
+        # A group admin may give a first role to an account in no company (one they created
+        # without a role). An account of another company goes through add-member, which
+        # shows whose account it is and asks for --existing or --reset-password.
+        if user is not None and current_user.is_group_admin and not memberships and user.is_active:
+            pass
+        elif user is not None and current_user.is_group_admin:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Not a member of this company: add them with acct company add-member CODE --email ... "
+                       "(--existing or --reset-password)",
+            )
+        else:  # not a member here: as if they did not exist
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     role = await _get_role(db, body.role_id)
 
     if await grant_role(db, user.id, role.id, current_user.company_id):
@@ -248,6 +261,7 @@ async def remove_role(
     deactivated = False
     if not current_user.is_group_admin and not await member_company_ids(db, user.id):
         user.is_active = False
+        await end_sessions(db, user)
         deactivated = True
     await AuditService(db).log(
         action="user.role_remove", entity_type="user", entity_id=user.id, actor_id=current_user.id,

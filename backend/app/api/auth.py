@@ -31,8 +31,15 @@ from app.services.auth import (
     create_access_token,
     create_api_token,
     create_refresh_token,
+    end_sessions,
+    hash_password,
+    token_is_current,
+    verify_password,
     verify_token,
 )
+from app.services.audit import AuditService
+from app.tenancy import set_company_context
+from app.schemas.user import PasswordChange
 from app.services.company import company_matches, list_memberships
 
 router = APIRouter()
@@ -53,8 +60,8 @@ async def login(
             detail="Invalid email or password",
         )
 
-    access_token = create_access_token(user.id)
-    refresh_token = create_refresh_token(user.id)
+    access_token = create_access_token(user.id, user.token_version)
+    refresh_token = create_refresh_token(user.id, user.token_version)
 
     return LoginResponse(
         access_token=access_token,
@@ -101,9 +108,14 @@ async def refresh(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found or inactive",
         )
+    if not token_is_current(payload, user):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session ended (password changed or reset); log in again",
+        )
 
-    new_access_token = create_access_token(user_id)
-    new_refresh_token = create_refresh_token(user_id)
+    new_access_token = create_access_token(user_id, user.token_version)
+    new_refresh_token = create_refresh_token(user_id, user.token_version)
 
     return LoginResponse(
         access_token=new_access_token,
@@ -264,4 +276,34 @@ async def me(
         ],
         created_at=current_user.created_at,
         updated_at=current_user.updated_at,
+    )
+
+
+@router.post("/password", response_model=LoginResponse)
+@limiter.limit("5/minute")
+async def change_password(
+    request: Request,
+    body: PasswordChange,
+    identity: Annotated[AuthenticatedUser, Depends(get_password_login)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> LoginResponse:
+    """Change your own password. Every other session and API token of yours stops working
+    (an account someone else created, with a password they chose, becomes yours alone)."""
+    user = identity.user
+    if not verify_password(body.current_password, user.password_hash):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Current password is wrong")
+    user.password_hash = hash_password(body.new_password)
+    await end_sessions(db, user)
+    await db.flush()
+    # The account is shared: each company the person works for keeps the record.
+    for membership in await list_memberships(db, user.id, active_only=False):
+        await set_company_context(db, membership.company.id)
+        await AuditService(db).log(
+            action="user.password_change", entity_type="user", entity_id=user.id, actor_id=user.id,
+            input_data={},
+        )
+    return LoginResponse(
+        access_token=create_access_token(user.id, user.token_version),
+        refresh_token=create_refresh_token(user.id, user.token_version),
+        token_type="bearer",
     )
