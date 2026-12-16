@@ -54,19 +54,19 @@ user's computer (or on a machine of theirs where `acct` stays installed and sign
 ### 2. Install acct
 
 ```bash
-pipx install "git+https://github.com/BufferLine/backoffice.git@v0.3.0#subdirectory=cli"
+pipx install "git+https://github.com/BufferLine/backoffice.git@stable#subdirectory=cli"
 ```
 
-Use the [latest release](https://github.com/BufferLine/backoffice/releases)'s tag (v0.3.0 or
-newer: older ones have no browser login). Then check:
+`stable` is always the latest release. Then check:
 
 ```bash
-acct login --help    # must list --browser; if it doesn't, this acct is too old: install a newer release
+acct login --help    # must list --browser; if it doesn't, this acct predates browser login (v0.3.0)
 ```
 
 Without pipx:
 `brew install pipx` on a Mac with Homebrew, or `python3 -m pip install --user pipx`, then
-`pipx ensurepath` (a new terminal may be needed). `uv tool install "git+..."` works too.
+`pipx ensurepath` (a new terminal may be needed). `uv tool install "git+...@stable#subdirectory=cli"`
+works too. Later updates: `acct update`.
 
 ### 3. Sign in, in the browser
 

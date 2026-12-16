@@ -5,11 +5,12 @@ Full reference for the `acct` command-line interface.
 ## Installation
 
 ```bash
-pipx install "git+https://github.com/BufferLine/backoffice.git@v0.2.0#subdirectory=cli"
+pipx install "git+https://github.com/BufferLine/backoffice.git@stable#subdirectory=cli"
 ```
 
-(Use the [latest release](https://github.com/BufferLine/backoffice/releases)'s tag, the one your server
-runs. `pip install` works too.) Verify:
+`stable` is the latest [release](https://github.com/BufferLine/backoffice/releases); for the one your
+server runs, use its tag instead (`@v0.2.0`), or `acct update --to v0.2.0` later. `pip install`
+works too. Verify:
 
 ```bash
 acct version

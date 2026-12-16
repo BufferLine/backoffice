@@ -5,7 +5,7 @@ First-time setup guide for Backoffice. Follow these steps after the server is ru
 ## Prerequisites
 
 - Server is running (see [Choosing a setup](self-hosting.md) and [Server Setup](server-setup.md) for production, or [Development](development.md) for local)
-- `acct` CLI installed: `pip install "git+https://github.com/BufferLine/backoffice.git#subdirectory=cli"`
+- `acct` CLI installed: `pipx install "git+https://github.com/BufferLine/backoffice.git@stable#subdirectory=cli"` ([CLI guide](cli-guide.md#installation))
 
 **Working with an AI agent?** Start with [AI agents](agents.md). Agents: run `acct guide` for
 conversational help through the setup process.

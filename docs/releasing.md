@@ -35,6 +35,10 @@ Merging the PR publishes the release: `.github/workflows/release.yml` sees the n
 `main`, tags the merge commit `v0.3.0` and creates the GitHub Release with the notes from
 `scripts/release-notes.sh`. Re-running it for a version that is already tagged does nothing.
 
+It also moves the `stable` branch to the new release (fast-forward only; not for a patch to an
+older line). The install instructions say `@stable` ([CLI guide](cli-guide.md#installation),
+[AI agents](agents.md)), so they never need editing for a release. Don't commit to `stable`.
+
 ## Release notes
 
 `scripts/release-notes.sh [FROM] [TO]` builds them from the
