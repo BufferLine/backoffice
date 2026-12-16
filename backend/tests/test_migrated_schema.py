@@ -22,6 +22,9 @@ DSN = TEST_DATABASE_URL.replace("+asyncpg", "")
 SERVER_DSN, _, _ = DSN.rpartition("/")
 
 
+_urls: dict = {}
+
+
 @pytest_asyncio.fixture(scope="module", loop_scope="session")
 async def migrated():
     name = f"migrated_{uuid.uuid4().hex[:10]}"
@@ -35,6 +38,7 @@ async def migrated():
         )
         assert result.returncode == 0, result.stderr[-3000:]
         conn = await asyncpg.connect(f"{SERVER_DSN}/{name}")
+        _urls[conn] = url
         try:
             yield conn
         finally:
@@ -135,3 +139,19 @@ async def test_every_reference_between_company_tables_stays_in_the_company(migra
     assert mismatched == [], f"composite keys whose ON DELETE differs from their single FK: {mismatched}"
     assert any(r["single_on_delete"] == "c" for r in rows) and any(r["single_on_delete"] == "n" for r in rows)
 
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_the_startup_check_passes_on_a_freshly_migrated_database(migrated):
+    """The server refuses to start if this finds anything, so a clean upgrade must find nothing."""
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from app.database import Base
+    from app.tenancy import missing_isolation, tenant_table_names
+
+    engine = create_async_engine(_urls[migrated])
+    try:
+        async with engine.connect() as conn:
+            assert await missing_isolation(conn, tenant_table_names(Base.metadata)) == []
+    finally:
+        await engine.dispose()

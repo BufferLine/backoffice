@@ -69,6 +69,8 @@ def do_run_migrations(connection):
         context.run_migrations()
         if applied or resecure:
             _secure_tenant_tables(connection)
+            if resecure:
+                print("Company isolation re-applied (role, grants, policies, composite keys).")
 
 
 async def run_async_migrations() -> None:

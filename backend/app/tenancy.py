@@ -112,7 +112,15 @@ async def missing_isolation(db, tenant_tables: Iterable[str]) -> list[str]:
         "SELECT tablename FROM pg_policies WHERE schemaname = 'public' AND policyname = 'company_isolation'"
     ))
     protected = {r[0] for r in rows}
-    return sorted(set(tenant_tables) - protected)
+    missing = set(tenant_tables) - protected
+    # A restore with --no-privileges keeps the policies but not the role's table grants.
+    ungranted = await db.execute(text(
+        "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+        "WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND c.relname = ANY(:tables) "
+        "AND NOT (has_table_privilege(:role, c.oid, 'SELECT') AND has_table_privilege(:role, c.oid, 'INSERT'))"
+    ), {"tables": list((set(tenant_tables) | GLOBAL_TABLES) - {"alembic_version"}), "role": TENANT_ROLE})
+    missing |= {f"{r[0]} (grants)" for r in ungranted}
+    return sorted(missing)
 
 
 def tenant_table_names(metadata) -> list[str]:
