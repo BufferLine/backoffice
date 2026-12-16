@@ -66,6 +66,18 @@ warns once when they differ, and `acct update --to vX.Y.Z` installs a given one.
 
 Steps a release needs beyond `scripts/update.sh`, newest first.
 
+## v0.3.0
+
+`scripts/update.sh --to v0.3.0` is enough for most installations. Two migrations add the
+`device_logins` table (browser login for `acct login`) and two-factor columns on `users`
+(nobody's 2FA is on until they turn it on in Settings).
+
+- **New setting `WEB_BASE_URL`** (optional): the web app's address, for the links `acct login` and
+  setup print. It defaults to `API_BASE_URL`, which is right when one address serves both (the
+  usual reverse-proxy setup). Set it if the web app has its own address, or `acct login` links
+  will point at the API. See [Self-hosting](self-hosting.md).
+- **CLI:** `acct update`. Older CLIs still log in with `acct login --email`; browser login needs 0.3.0.
+
 ## v0.2.0
 
 The first tagged release. An installation from before it runs some earlier commit of `main`; these
