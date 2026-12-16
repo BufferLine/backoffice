@@ -63,10 +63,11 @@ def _validate_password(v: str) -> str:
 class UserCreate(BaseModel):
     email: EmailStr
     name: str
-    # Required for a new user; ignored when the email already belongs to a user of
-    # another company of the group, who keeps their own password.
+    # The new user's initial password (invite creates new users only; an existing email
+    # answers 409).
     password: str | None = None
-    # Role in the current company. Needed to add an existing user of the group.
+    # Role in the current company; giving one needs admin:manage_roles. Required unless
+    # a group admin creates the account (then it belongs to no company yet).
     role_id: uuid.UUID | None = None
 
     @field_validator("password")

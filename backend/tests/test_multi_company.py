@@ -710,3 +710,25 @@ async def test_a_group_admin_adds_themselves_as_the_hint_says(client: AsyncClien
                              json={"email": email, "role": "viewer"})
     assert resp.status_code == 200, resp.text
     assert (await client.get("/api/clients", headers={**me, "X-Company": ctx["b"]})).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_managing_users_alone_cannot_give_a_role_by_invite(client: AsyncClient):
+    """A role with admin:manage_users but not manage_roles must not mint a superadmin."""
+    async with ApiSessionLocal() as s:
+        perm = (await s.execute(select(Permission).where(
+            Permission.domain == "admin", Permission.action == "manage_users"))).scalar_one()
+        role = Role(name=f"people-{uuid.uuid4().hex[:6]}", is_system=False)
+        role.permissions = [perm]
+        s.add(role)
+        clerk = User(email=f"clerk-{uuid.uuid4().hex[:6]}@test.com", name="Clerk",
+                     password_hash=hash_password("Passw0rd!long"), is_active=True)
+        s.add(clerk)
+        await s.flush()
+        await grant_role(s, clerk.id, role.id, uuid.UUID(ctx[f"{ctx['a']}_id"]))
+        superadmin = (await s.execute(select(Role).where(Role.name == "superadmin"))).scalar_one()
+        await s.commit()
+    resp = await client.post("/api/users/invite", headers=_bearer(clerk.id), json={
+        "email": f"new-{uuid.uuid4().hex[:6]}@test.com", "name": "N", "password": "Passw0rd!long",
+        "role_id": str(superadmin.id)})
+    assert resp.status_code == 403, resp.text

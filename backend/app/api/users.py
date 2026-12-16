@@ -78,6 +78,10 @@ async def invite_user(
     """Create a new user in this company. Existing accounts are added by a group administrator
     (POST /api/companies/{code}/members), who sees whose account it is first."""
     company_id = current_user.company_id
+    if body.role_id and "admin:manage_roles" not in current_user.permissions:
+        # Giving a role is manage_roles' job, as in assign_role; otherwise managing users
+        # alone could create a superadmin and sign in as them.
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Insufficient permissions")
     role = await _get_role(db, body.role_id) if body.role_id else None
 
     user = await find_user_by_email(db, body.email)
