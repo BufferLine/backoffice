@@ -152,7 +152,7 @@ async def add_member(
             status_code=status.HTTP_409_CONFLICT,
             detail="To change your own password use POST /api/auth/password (CLI: acct auth change-password)",
         )
-    created = reset = False
+    created = reset = reactivated = False
     if user is not None and (body.name or (body.password and not body.reset_password)):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -181,7 +181,7 @@ async def add_member(
     if user is not None and not reset and company.id not in await member_company_ids(db, user.id):
         # Whoever created this account set its password, perhaps an admin of another company
         # who registered this person's email first. Adding it as it is must be a choice.
-        if not body.existing:
+        if not (body.existing or user.id == admin.id):  # adding yourself: your own account
             others = sorted(m.company.code for m in await list_memberships(db, user.id, active_only=False))
             where = f"member of: {', '.join(others)}" if others else "member of no company"
             state = "" if user.is_active else ", deactivated"
@@ -220,7 +220,7 @@ async def add_member(
             action="company.member_add" if granted else "user.password_reset", entity_type="user",
             entity_id=user.id, actor_id=admin.id,
             input_data={"company": company.code, "email": body.email, "role": role.name if role else None,
-                        "created_user": created, "password_reset": reset},
+                        "created_user": created, "password_reset": reset, "reactivated": reactivated},
         )
     roles = {m.company.id: [r.name for r in m.roles] for m in await list_memberships(db, admin.id, active_only=False)}
     return _response(company, roles.get(company.id, []))

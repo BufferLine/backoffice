@@ -30,6 +30,10 @@ API: header `X-Company: <code or id>`.
 this request acts for) and the permissions held there. Identity endpoints (login, tokens,
 the `/api/companies` list) need no company; `/api/companies/current` does.
 
+Web app: a user of several companies chooses one on Settings after signing in; the choice
+belongs to the browser tab (two tabs can act for two companies) and a badge shows it. The
+web app has no screens for companies, members or passwords: use the CLI or API for those.
+
 CLI, in order of precedence: `acct --company CODE ...`, `ACCT_COMPANY`, the profile's
 default from `acct company use CODE`, else the server's choice (your only company). When a
 company was chosen, every change prints `[company: CODE]` on stderr.
@@ -87,7 +91,8 @@ acct user revoke --email a@x.com                 # leaves this company (all role
 - A user's account (name, active) is shared by every company they work for: changing it
   for someone who also works elsewhere, or for a group administrator, needs a group
   administrator, and the change is audited in each of their companies. To take someone out
-  of one company, remove their roles there.
+  of one company, remove their roles there. To move someone, add them to the new company
+  first, then remove them from the old one: an account left in no company is deactivated.
 
 ### API tokens
 

@@ -646,6 +646,11 @@ async def test_a_reset_is_seen_in_every_company_and_grants_nothing(client: Async
         seen_in_b = (await s.execute(select(AuditLog.input_json).where(
             AuditLog.entity_id == user.id, AuditLog.action == "user.password_reset"))).scalars().all()
     assert seen_in_b == [{"email": email, "reset_in": a, "reactivated": True}]
+    async with ApiSessionLocal() as s:
+        await set_company_context(s, uuid.UUID(ctx[f"{a}_id"]))
+        seen_in_a = (await s.execute(select(AuditLog.input_json).where(
+            AuditLog.entity_id == user.id, AuditLog.action == "user.password_reset"))).scalars().all()
+    assert [(r["password_reset"], r["reactivated"]) for r in seen_in_a] == [(True, True)]
 
     # A group admin's own password goes through change-password, not a reset.
     me = (await client.get("/api/auth/me", headers=group)).json()["email"]
@@ -679,9 +684,29 @@ async def test_setup_init_run_again_takes_the_new_name_for_the_oldest_company():
 
     async with ApiSessionLocal() as s:
         try:
-            company = await _setup_company(s, "Renamed At Setup Pte")
+            before = (await _setup_company(s, "Ignored At Completion Pte")).name
+            assert before != "Ignored At Completion Pte"  # completion keeps init's name
+            company = await _setup_company(s, "Renamed At Setup Pte", rename=True)
             assert company.name == "Renamed At Setup Pte"
             # The same company the env integrations belong to.
             assert company.id == (await integration_company(s)).id
         finally:
             await s.rollback()
+
+
+@pytest.mark.asyncio
+async def test_a_group_admin_adds_themselves_as_the_hint_says(client: AsyncClient):
+    """The 403 hint says add-member --email <you>: their own account needs no --existing."""
+    email = f"g-self-{uuid.uuid4().hex[:6]}@test.com"
+    async with ApiSessionLocal() as s:
+        g = User(email=email, name="G", password_hash=hash_password("Passw0rd!long"), is_active=True,
+                 is_group_admin=True)
+        s.add(g)
+        await s.commit()
+    me = _bearer(g.id)
+    resp = await client.get("/api/clients", headers={**me, "X-Company": ctx["b"]})
+    assert resp.status_code == 403 and f"--email {email}" in resp.json()["detail"]
+    resp = await client.post(f"/api/companies/{ctx['b']}/members", headers=me,
+                             json={"email": email, "role": "viewer"})
+    assert resp.status_code == 200, resp.text
+    assert (await client.get("/api/clients", headers={**me, "X-Company": ctx["b"]})).status_code == 200

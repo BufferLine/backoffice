@@ -57,7 +57,7 @@ class SetupInitRequest(BaseModel):
         return None if v is None else validate_code(v)
 
 
-async def _setup_company(db: AsyncSession, name: str, code: Optional[str] = None) -> Company:
+async def _setup_company(db: AsyncSession, name: str, code: Optional[str] = None, rename: bool = False) -> Company:
     """The first company of a new system, created on first use; the session acts for it."""
     # Oldest first, as integration_company() picks it.
     companies = sorted(await list_companies(db), key=lambda c: c.created_at)
@@ -70,7 +70,8 @@ async def _setup_company(db: AsyncSession, name: str, code: Optional[str] = None
                 detail=f"Setup already created company '{company.code}'; finish setup, then change "
                        f"the code with: acct company update {company.code} --code {code}",
             )
-        company.name = name  # init run again with another name: the latest one counts
+        if rename:  # init run again with another name: the latest one counts
+            company.name = name
     else:
         company = Company(code=code or code_from_name(name), name=name, is_active=True)
         db.add(company)
@@ -114,7 +115,7 @@ async def setup_init(
             detail="System already initialized",
         )
 
-    await _setup_company(db, body.company_name, body.company_code)
+    await _setup_company(db, body.company_name, body.company_code, rename=True)
 
     # Create or update company settings
     company_result = await db.execute(select(CompanySettings).limit(1))

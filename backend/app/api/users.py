@@ -86,7 +86,8 @@ async def invite_user(
         # compared ignoring case, so Bob@x.com cannot shadow bob@x.com).
         detail = "A user with this email already exists"
         if current_user.is_group_admin:
-            detail += "; add the existing account with: acct company add-member CODE --email ... --role ..."
+            detail += ("; add the existing account with: acct company add-member CODE --email ... --role ... "
+                       "(--existing or --reset-password)")
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
     else:
         if body.password is None:
