@@ -5,6 +5,7 @@ export interface User {
   name: string;
   is_active: boolean;
   roles: Role[];
+  two_factor_enabled: boolean;
   permissions: string[];
   created_at: string;
   updated_at: string;

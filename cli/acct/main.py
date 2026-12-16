@@ -88,7 +88,7 @@ expenses, payments, and double-entry bookkeeping.
 
   acct login --api-url https://backoffice.example.com   # Prints a link and a code
 
-Don't ask for the user's password and don't type it. Run acct login without --email: it
+Don't ask for the user's password or a two-factor code, and don't type them. Run acct login without --email: it
 prints a link and a code. Give both to the user; they open the link, sign in, check that
 the page shows the same code, and approve. The command finishes by itself once they do
 (it waits up to 10 minutes: run it with a long timeout, or in the background). If the
@@ -411,11 +411,12 @@ def login(
     replace: bool = typer.Option(False, "--replace", help="Point this profile at --api-url even if it is logged in elsewhere"),
     open_browser: bool = typer.Option(True, "--browser/--no-browser",
                                       help="Open the login link in a browser (it is always printed)"),
+    otp: str = typer.Option(None, "--otp", help="Two-factor code (asked for when the account needs one)"),
 ) -> None:
     """Log in (into the profile selected by --profile). With no email or token: in the browser,
     a link and a code to approve, like gh. --email asks for the password instead."""
     auth.login(email=email, password=password, token=token, api_url=api_url, replace=replace,
-               open_browser=open_browser)
+               open_browser=open_browser, otp=otp)
 
 
 @app.command()

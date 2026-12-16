@@ -124,6 +124,7 @@ Log in and store the login locally (`~/.acct/credentials.json`, the `default` pr
 acct login --api-url https://backoffice.example.com             # in the browser (like gh auth login)
 acct login --api-url https://backoffice.example.com --no-browser   # print the link, don't open it
 acct login --email admin@example.com --api-url https://backoffice.example.com   # password prompt
+acct login --email admin@example.com --otp 123456 --api-url ...   # two-factor code (else it asks)
 acct login --token <API token> --api-url https://backoffice.example.com
 ```
 
@@ -132,6 +133,12 @@ that the page shows the same code, and approve; the command then finishes by its
 to 10 minutes. The terminal never sees your password, so an AI agent can run it for you
 ([AI agents](agents.md)). Approve only a code you (or your agent) just asked for: the approved
 program can do everything you can. Servers older than 0.3.0 have no browser login: use `--email`.
+
+**Two-factor authentication.** Turn it on in the web's Settings (scan a QR code with an
+authenticator app, keep the recovery codes). Then `--email` asks for the app's code after the
+password (a recovery code works too, once); in the browser, the web login asks for it. API tokens
+and programs you approved in the browser are not asked. After 10 wrong codes in a row, codes are
+refused for 15 minutes.
 
 ### Profiles (`--profile`, `ACCT_PROFILE`)
 
@@ -166,7 +173,8 @@ stderr when a company was chosen. Group administrators also run
 `--reset-password` gives it a new password first, and without `--role` only resets a member's
 password; `add-member --name "..." [--password ...]` creates a
 new user). Company admins manage their own company's people with
-`acct user list|roles|invite|grant|revoke`. `acct auth change-password` changes your own
+`acct user list|roles|invite|grant|revoke|reset-2fa` (`reset-2fa` turns off two-factor
+authentication for someone who lost their phone and recovery codes). `acct auth change-password` changes your own
 password and signs out your other sessions and API tokens. See [multi-company.md](multi-company.md).
 
 ### API tokens (`acct auth create-token|list-tokens|revoke-token`)
