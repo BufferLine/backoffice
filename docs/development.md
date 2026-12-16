@@ -15,7 +15,7 @@ Local development environment setup.
 
 ```bash
 # Clone
-git clone https://github.com/YOUR_ORG/backoffice.git
+git clone https://github.com/BufferLine/backoffice.git
 cd backoffice
 
 # Copy environment file
@@ -139,7 +139,7 @@ Copy `.env.example` to `.env`. Key variables:
 | `S3_ACCESS_KEY` | S3 access key | same as MINIO_ACCESS_KEY |
 | `S3_SECRET_KEY` | S3 secret key | same as MINIO_SECRET_KEY |
 | `S3_BUCKET` | S3 bucket name | `backoffice` |
-| `S3_REGION` | S3 region | `us-east-1` |
+| `S3_REGION` | S3 region | `auto` |
 | `API_BASE_URL` | External URL (used in setup links) | `http://localhost:8000` |
 | `CORS_ORIGINS` | Comma-separated allowed origins | `http://localhost:3000` |
 

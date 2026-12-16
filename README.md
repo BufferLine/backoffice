@@ -40,9 +40,13 @@ acct login --email you@company.com
 
 | Doc | Description |
 |-----|-------------|
+| [Choosing a setup](docs/self-hosting.md) | Self-hosting options and settings reference |
+| [Server Setup](docs/server-setup.md) | Production deployment guide (Cloudflare Tunnel) |
+| [Tailscale](docs/tailscale.md) | Private deployment reachable only from your tailnet |
+| [Database](docs/database.md) | Postgres options and `DATABASE_URL` for each |
+| [Storage](docs/storage.md) | R2, AWS S3 or MinIO |
 | [Onboarding](docs/onboarding.md) | First-time setup walkthrough |
 | [CLI Guide](docs/cli-guide.md) | Full command reference |
-| [Server Setup](docs/server-setup.md) | Production deployment guide |
 | [Development](docs/development.md) | Local dev environment |
 | [Architecture](docs/architecture.md) | System design and data model |
 
@@ -52,7 +56,7 @@ acct login --email you@company.com
 - **CLI**: Typer + httpx + Rich
 - **PDF**: Jinja2 + WeasyPrint
 - **Storage**: MinIO (S3-compatible) / Cloudflare R2 in production
-- **Frontend**: Next.js 15, TypeScript, Tailwind CSS
+- **Frontend**: Next.js 16, TypeScript, Tailwind CSS
 - **Infra**: Docker Compose (dev) / Cloudflare Tunnel (production)
 
 ## License
