@@ -22,20 +22,30 @@ function isCompanyChoiceError(status: number, detail: string): boolean {
 // Paths whose 401 means "wrong credentials", not "session over".
 const SIGN_IN_PATHS = ["/api/auth/login", "/api/auth/refresh", "/api/setup/"];
 
-/** Swap the refresh token for new tokens; false if the session is over. */
-async function refreshSession(): Promise<boolean> {
+/**
+ * Swap the refresh token for new tokens. "ended": the session is over (no refresh token,
+ * or the server refused it). "unavailable": rate limited, restarting, offline — keep the
+ * tokens and let the caller see the original error.
+ */
+async function refreshSession(): Promise<"refreshed" | "ended" | "unavailable"> {
   const refresh = localStorage.getItem("refresh_token");
-  if (!refresh) return false;
-  const res = await fetch(`${API_URL}/api/auth/refresh`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ refresh_token: refresh }),
-  });
-  if (!res.ok) return false;
+  if (!refresh) return "ended";
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}/api/auth/refresh`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh_token: refresh }),
+    });
+  } catch {
+    return "unavailable";
+  }
+  if (res.status === 401) return "ended";
+  if (!res.ok) return "unavailable";
   const data = await res.json();
   localStorage.setItem("access_token", data.access_token);
   if (data.refresh_token) localStorage.setItem("refresh_token", data.refresh_token);
-  return true;
+  return "refreshed";
 }
 
 /** The session ended (expired, password changed or reset, account deactivated): sign in again. */
@@ -73,11 +83,15 @@ export async function apiFetch<T>(
   });
 
   const signingIn = SIGN_IN_PATHS.some((p) => path.startsWith(p));
-  if (res.status === 401 && token && !signingIn && typeof window !== "undefined") {
-    if (!retried && (await refreshSession())) {
+  if (res.status === 401 && !signingIn && typeof window !== "undefined") {
+    // No token at all (never signed in, or another tab ended the session): sign in.
+    const outcome = token && !retried ? await refreshSession() : "ended";
+    if (outcome === "refreshed") {
       return apiFetch<T>(path, options, true);
     }
-    endSession();
+    if (outcome === "ended") {
+      endSession();
+    }
   }
 
   if (!res.ok) {
