@@ -57,8 +57,8 @@ def download(
     ),
 ) -> None:
     """Download an export pack to a local directory."""
-    data = api_get(f"/api/exports/{export_id}/download-url")
-    download_url = data.get("url", "")
+    data = api_get(f"/api/exports/{export_id}/download")
+    download_url = data.get("download_url", "")
     if not download_url:
         print_json(data)
         return
@@ -69,5 +69,6 @@ def download(
     filename = data.get("filename", f"export-{export_id}.zip")
     dest = output / filename
     with httpx.stream("GET", download_url) as resp:
+        resp.raise_for_status()
         dest.write_bytes(resp.read())
     print_success(f"Downloaded to {dest}")

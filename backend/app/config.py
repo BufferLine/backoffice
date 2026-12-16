@@ -7,6 +7,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 _WEAK_JWT_SECRETS = frozenset({
     "change-me-in-production",
     "dev_jwt_secret_change_in_production_32chars",
+    "generate-a-random-64-char-string-here",  # .env.production.example's placeholder
 })
 
 

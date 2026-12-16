@@ -516,6 +516,16 @@ class TestWeakJwtSecrets:
     def test_strong_secret_not_in_weak_set(self):
         assert "a_very_secure_random_jwt_secret_abc123" not in _WEAK_JWT_SECRETS
 
+    def test_production_example_placeholder_is_weak(self):
+        # Copying .env.production.example without replacing JWT_SECRET must not start in production.
+        from pathlib import Path
+        example = Path(__file__).resolve().parents[3] / ".env.production.example"
+        values = dict(
+            line.split("=", 1) for line in example.read_text().splitlines()
+            if line and not line.startswith("#") and "=" in line
+        )
+        assert values["JWT_SECRET"].strip() in _WEAK_JWT_SECRETS
+
 
 # ---------------------------------------------------------------------------
 # AccountCreate / AccountUpdate — account_class validation
