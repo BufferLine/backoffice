@@ -1,6 +1,7 @@
-# Deploys to the BufferLine Mac mini on every push to main. Nothing else deploys.
+# Deploys to BufferLine's sing Mac mini on every push to main. Nothing else deploys.
 # The same job as BufferLine/infra's deploy-app.yml (this public repo can't call that private one):
-# check out this commit and infra, then run infra's bin/deploy. Settings: BufferLine/infra/apps/backoffice.yaml.
+# check out this commit and infra, then run infra's bin/deploy. Settings: BufferLine/infra/apps/backoffice.yaml,
+# whose `runner` must be the label below.
 name: Deploy
 
 on:
@@ -14,7 +15,7 @@ permissions:
 jobs:
   deploy:
     if: github.ref == 'refs/heads/main' && github.repository == 'BufferLine/backoffice'
-    runs-on: [self-hosted, macOS, ARM64, bufferline]
+    runs-on: [self-hosted, macOS, ARM64, bufferline-sing]
     timeout-minutes: 30
     concurrency:
       group: deploy-backoffice
@@ -30,6 +31,13 @@ jobs:
           token: ${{ secrets.INFRA_READ_TOKEN }}
           path: infra
           persist-credentials: false
+
+      - name: Check the machine
+        env:
+          RUNNER: bufferline-sing
+        run: |
+          want=$("${BREW:-/opt/homebrew}/bin/yq" -r '.runner // "bufferline"' infra/apps/backoffice.yaml)
+          [ "$want" = "$RUNNER" ] || { echo "::error::apps/backoffice.yaml deploys on runner $want, not $RUNNER"; exit 1; }
 
       - name: Deploy
         run: infra/bin/deploy backoffice src infra
