@@ -23,6 +23,8 @@ API: header `X-Company: <code or id>`.
   company is inactive gets 403 `Company '...' is inactive: ...` instead.
 - Header absent and the user belongs to one company: that company.
 - Header absent and several companies: 400 listing the user's company codes.
+- Inactive companies are left out of the automatic choice: someone in co1 and an inactive
+  co2 gets co1 without a header, and needs one again once co2 is reactivated.
 
 `GET /api/auth/me` returns `companies` (every membership, with roles), `company` (the one
 this request acts for) and the permissions held there. Identity endpoints (login, tokens,
@@ -72,7 +74,11 @@ acct user revoke --email a@x.com                 # leaves this company (all role
   (`--reset-password --password ...`, which also reactivates it). Otherwise an admin of one
   company could register a colleague's email first and sign in as them once they are added
   elsewhere. For the same reason an account a company admin leaves in no company is
-  deactivated, and emails are compared ignoring case.
+  deactivated, and emails are compared ignoring case (one account per email).
+- A password reset by a group admin (`--reset-password`), a password change
+  (`acct auth change-password`), or deactivating an account signs it out everywhere: older
+  access and refresh tokens and all of its API tokens stop working. Anyone given an account
+  someone else created should change its password first.
 - A user's account (name, active) is shared by every company they work for: changing it
   for someone who also works elsewhere, or for a group administrator, needs a group
   administrator, and the change is audited in each of their companies. To take someone out
@@ -162,10 +168,17 @@ not exist" errors that `pg_restore` reports and then ignores), and the app refus
 "Company isolation is missing for: ...". So:
 
 1. Create the role first (the SQL above, or `pg_dumpall --roles-only` from the old server),
-   then restore with `pg_restore --exit-on-error`.
-2. If a restore already went through without it: create the role, then re-apply isolation
-   with `alembic -x resecure=1 upgrade head` (it also runs after every alembic run that
-   applies a migration). The app checks at startup that every company table has its policy.
+   then restore with `pg_restore --exit-on-error`, as a database user with the same name
+   as on the old server (the dump sets that user as owner of every table).
+2. Restoring as a differently named user: `pg_restore --no-owner --no-privileges`, then
+   re-apply isolation with `alembic -x resecure=1 upgrade head` (as that user).
+3. If a restore already went through without the role: run the same
+   `alembic -x resecure=1 upgrade head`; it creates the role too when the user has
+   `CREATEROLE` (otherwise create it first with the SQL above). It also runs after every
+   alembic run that applies a migration.
+
+The app checks at startup that every company table has its policy and that the role holds
+its grants, and refuses to start otherwise, naming the fix.
 
 ## Integrations
 
@@ -220,8 +233,12 @@ server without `--replace`).
    user the first time; later companies: `--existing` instead of `--name`).
 5. Re-enter each entity's settings, accounts and opening balances with
    `acct --company coN ...`; import bank statements per company.
-6. Agents: issue each a token for its entities, e.g.
-   `acct auth create-token --name co3-agent --company co3`, and `acct login --token` it in
-   the agent's own profile.
+6. Agents: give each its own account with the smallest role it needs, e.g.
+   `acct company add-member co3 --email agent-co3@example.com --role accountant --name "co3 agent"`.
+   Log in as it (`acct --profile agent-co3 login`), change its password
+   (`acct --profile agent-co3 auth change-password`), create its token there
+   (`acct --profile agent-co3 auth create-token --name co3-agent --company co3`), and
+   `acct login --token` it in the agent's own profile. A token you create as yourself
+   acts with your roles (superadmin), not the agent's.
 7. Stop and remove the old `backoffice@coN` units, their databases and their CLI profiles
    once checked.

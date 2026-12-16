@@ -82,7 +82,11 @@ def revoke(
     if not roles:
         print_error(f"{email} does not have role '{role}' here")
         raise typer.Exit(1)
+    last = None
     for r in roles:
-        api_delete(f"/api/users/{user['id']}/roles/{r['id']}")
+        last = api_delete(f"/api/users/{user['id']}/roles/{r['id']}")
     print_success(f"{email}: removed {', '.join(r['name'] for r in roles)}"
                   + ("" if role else " (no longer a member of this company)"))
+    if isinstance(last, dict) and last.get("is_active") is False:
+        typer.echo("Their account belongs to no company now, so it was deactivated "
+                   "(a group administrator can bring it back: acct company add-member ... --reset-password).")

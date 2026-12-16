@@ -142,3 +142,16 @@ def revoke_token(
     """Revoke an API token."""
     api_delete(f"/api/auth/api-tokens/{token_id}")
     print_success(f"Token {token_id} revoked")
+
+
+@app.command("change-password")
+def change_password() -> None:
+    """Change your password. Every other session and API token of yours stops working.
+
+    Do this first in an account someone else created for you: they chose its password.
+    """
+    current = typer.prompt("Current password", hide_input=True)
+    new = typer.prompt("New password", hide_input=True, confirmation_prompt=True)
+    data = api_post("/api/auth/password", json_data={"current_password": current, "new_password": new})
+    save_credentials(data["access_token"], get_api_url(), refresh_token=data.get("refresh_token"))
+    print_success("Password changed. Your other sessions and API tokens no longer work; this profile stays logged in.")

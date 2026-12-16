@@ -174,7 +174,7 @@ Over time you should need to ask less and less.
   Payments:     acct payment record|receive-crypto|list|link
   Ledger:       acct ledger show|set
   Companies:    acct company list|current|use|create|update|add-member
-  People:       acct user list|roles|invite|grant|revoke
+  People:       acct user list|roles|invite|grant|revoke; acct auth change-password
   FX:           acct fx record|list|show
   Accounts:     acct account create|list|balance
   Feedback:     acct feedback send|status

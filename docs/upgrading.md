@@ -9,7 +9,10 @@ record type; creating, listing and revoking API tokens needs a password login (n
 token); `POST /api/users/invite` needs `role_id` unless the caller is a group administrator,
 and creates only new users; an existing account is added to a company by a group
 administrator (`POST /api/companies/{code}/members` with `existing` or `reset_password`);
-emails are matched ignoring case. Day-to-day
+emails are matched ignoring case, and the migration stops (changing nothing) if two
+accounts' emails differ only in case: it lists them, so you can merge or rename one first.
+A password reset or change signs the account out everywhere (`POST /api/auth/password`,
+`acct auth change-password`); existing sessions survive the upgrade itself. Day-to-day
 work in a system with one company is unchanged: nobody has to choose a company.
 
 Stop the server and back up the database, then run `alembic upgrade head` and start the

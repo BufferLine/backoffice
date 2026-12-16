@@ -257,3 +257,12 @@ def test_add_member_existing_and_reset_password(runner):
         assert post.call_args.kwargs["json_data"] == {
             "email": "a@x.com", "role": "viewer", "password": "NewPassw0rd!", "reset_password": True}
         assert "(password reset)" in result.output
+
+
+def test_change_password_keeps_this_profile_logged_in(runner):
+    with patch("acct.commands.auth.api_post",
+               return_value={"access_token": "new-access", "refresh_token": "new-refresh"}) as post:
+        result = runner.invoke(app, ["auth", "change-password"], input="old\nNewPassw0rd1\nNewPassw0rd1\n")
+    assert result.exit_code == 0, result.output
+    assert post.call_args.kwargs["json_data"] == {"current_password": "old", "new_password": "NewPassw0rd1"}
+    assert _saved()["token"] == "new-access" and _saved()["refresh_token"] == "new-refresh"

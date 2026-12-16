@@ -135,7 +135,8 @@ stderr when a company was chosen. Group administrators also run
 `acct company create|update|add-member` (`add-member --existing` adds an account that exists,
 `--reset-password` gives it a new password first; `add-member --name "..." [--password ...]` creates a
 new user). Company admins manage their own company's people with
-`acct user list|roles|invite|grant|revoke`. See [multi-company.md](multi-company.md).
+`acct user list|roles|invite|grant|revoke`. `acct auth change-password` changes your own
+password and signs out your other sessions and API tokens. See [multi-company.md](multi-company.md).
 
 ### API tokens (`acct auth create-token|list-tokens|revoke-token`)
 

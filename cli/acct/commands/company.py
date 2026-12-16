@@ -23,7 +23,8 @@ def list_companies() -> None:
         roles = ", ".join(c["roles"]) or "-  (not a member)"
         rows.append([mark, c["code"], c["name"], roles, "yes" if c["is_active"] else "no"])
     print_table("Companies", ["", "Code", "Name", "Your roles", "Active"], rows)
-    if chosen is None and sum(1 for r in rows if not r[3].startswith("-")) > 1:
+    # Inactive companies are left out of the automatic choice.
+    if chosen is None and sum(1 for r in rows if not r[3].startswith("-") and r[4] == "yes") > 1:
         typer.echo("You belong to several companies: pass --company CODE, or run 'acct company use CODE'.")
 
 
