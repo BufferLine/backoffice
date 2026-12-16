@@ -85,6 +85,10 @@ scripts/                  # Dev/test/deploy scripts
 | Architecture | [docs/architecture.md](docs/architecture.md) |
 | CLI guide | [docs/cli-guide.md](docs/cli-guide.md) |
 | Onboarding | [docs/onboarding.md](docs/onboarding.md) |
+| Self-hosting options, settings reference | [docs/self-hosting.md](docs/self-hosting.md) |
+| Database (Postgres options, `DATABASE_URL`) | [docs/database.md](docs/database.md) |
+| File storage (R2, S3, MinIO) | [docs/storage.md](docs/storage.md) |
+| Private deployment on Tailscale | [docs/tailscale.md](docs/tailscale.md) |
 | Integrations | [docs/integrations.md](docs/integrations.md) |
 | Several companies | [docs/multi-company.md](docs/multi-company.md) |
 | Operator feedback | [docs/feedback.md](docs/feedback.md) |

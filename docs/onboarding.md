@@ -4,8 +4,8 @@ First-time setup guide for Backoffice. Follow these steps after the server is ru
 
 ## Prerequisites
 
-- Server is running (see [Server Setup](server-setup.md) for production, or [Development](development.md) for local)
-- `acct` CLI installed: `pip install "git+https://github.com/YOUR_ORG/backoffice.git#subdirectory=cli"`
+- Server is running (see [Choosing a setup](self-hosting.md) and [Server Setup](server-setup.md) for production, or [Development](development.md) for local)
+- `acct` CLI installed: `pip install "git+https://github.com/BufferLine/backoffice.git#subdirectory=cli"`
 
 **Note for AI agents**: Run `acct guide` to get conversational help through the setup process.
 
@@ -29,7 +29,7 @@ The command prints a one-time setup URL:
 ```
 Open this link in your browser to create your admin account:
 
-  https://your-domain.com/setup/abc123...
+  https://your-domain.com/setup?token=abc123...
 
 This link expires in 1 hour and can only be used once.
 ```

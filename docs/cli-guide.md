@@ -5,7 +5,7 @@ Full reference for the `acct` command-line interface.
 ## Installation
 
 ```bash
-pip install "git+https://github.com/YOUR_ORG/backoffice.git#subdirectory=cli"
+pip install "git+https://github.com/BufferLine/backoffice.git#subdirectory=cli"
 ```
 
 Verify:

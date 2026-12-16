@@ -1,6 +1,12 @@
 # Server Setup
 
-Production deployment guide for Backoffice.
+Production deployment guide for Backoffice: the public setup, with Cloudflare Tunnel,
+Supabase and Cloudflare R2.
+
+Choosing something else? [Choosing a setup](self-hosting.md) compares the options. Other
+databases (Docker, Homebrew, apt, Neon, RDS) and the database user's `CREATEROLE`:
+[Database](database.md). MinIO or AWS S3: [Storage](storage.md). Private, reachable only
+from your own devices: [Tailscale](tailscale.md) instead of sections 5 and 7.
 
 ## Architecture Overview
 
@@ -25,8 +31,9 @@ Traffic never touches your server's public ports. Cloudflare Tunnel creates an o
 ## 1. Database — Supabase
 
 1. Create a new Supabase project at [app.supabase.com](https://app.supabase.com)
-2. Go to **Project Settings → Database**
-3. Copy the connection string (URI format):
+2. Open **Connect** in the project dashboard
+3. Copy a pooler connection string (URI format). Copy the host as shown: the
+   `aws-<n>-` prefix differs between projects.
    ```
    postgresql://postgres.[ref]:[password]@aws-0-[region].pooler.supabase.com:5432/postgres
    ```
@@ -35,13 +42,19 @@ Traffic never touches your server's public ports. Cloudflare Tunnel creates an o
    DATABASE_URL=postgresql+asyncpg://postgres.[ref]:[password]@aws-0-[region].pooler.supabase.com:5432/postgres
    ```
 
+Port 5432 is Supabase's session pooler, 6543 its transaction pooler (the one
+`.env.production.example` uses); both work. Supabase's `postgres` user has the
+`CREATEROLE` the migrations need. Details and other databases: [Database](database.md).
+
 ---
 
 ## 2. Storage — Cloudflare R2
 
 1. Go to **Cloudflare Dashboard → R2**
 2. Create a bucket named `backoffice`
-3. Go to **Manage R2 API Tokens** and create a token with **Object Read & Write** on your bucket
+3. Go to **Manage R2 API Tokens** and create a token with **Object Read & Write**, applied to
+   your bucket only (see [Storage](storage.md#cloudflare-r2); database backups get their own
+   bucket and token, see [Backups](backup.md))
 4. Note:
    - Account ID (visible in R2 overview URL: `dash.cloudflare.com/<account-id>/r2`)
    - Access Key ID
@@ -84,6 +97,9 @@ API_BASE_URL=https://backoffice.yourdomain.com
 CORS_ORIGINS=https://backoffice.yourdomain.com
 ```
 
+Keep `ENVIRONMENT=production` from the example file. Every setting and its default:
+[Settings reference](self-hosting.md#settings-reference).
+
 ---
 
 ## 4. Server Setup
@@ -99,6 +115,20 @@ This script:
 2. Installs the `acct` CLI
 3. Runs Alembic migrations against your production database
 4. Installs a launchd service (`~/Library/LaunchAgents/com.backoffice.server.plist`) that auto-starts the server on login
+
+This section and section 6 are two ways to run the server; use one. The launchd service
+(macOS only) runs the backend alone on `127.0.0.1:8000`: no web app and no nginx, so
+point the tunnel (section 5) at `http://localhost:8000` and use the CLI. For the web app,
+skip this section and use Docker (section 6).
+
+Before starting the launchd service:
+
+- **Give it its settings.** The plist sets no environment variables, and the server reads
+  `.env` from its working directory, `backend/`, not `.env.production`. Link the file:
+  `ln -s ../.env.production backend/.env`. Without it the server starts with the
+  development defaults and cannot reach your database.
+- **Install the PDF libraries** WeasyPrint needs: `brew install pango`. Without them the
+  server starts, but generating an invoice or payslip PDF fails.
 
 ### Manual service control
 
@@ -152,6 +182,10 @@ ingress:
 ```
 
 The production Docker Compose exposes Nginx on `127.0.0.1:8080` (configurable via `BACKOFFICE_PORT`).
+With the launchd service (section 4) instead, use `service: http://localhost:8000`.
+
+This config is for `cloudflared` running on the host (installed as a service below). The
+`cloudflared` container in section 6 is the alternative; run one of them, not both.
 
 ### Create DNS record
 
@@ -171,10 +205,21 @@ sudo cloudflared service install
 
 ## 6. Docker Compose (Production)
 
-The production compose file runs Backend + Frontend + Nginx + Cloudflare Tunnel as containers. It reads from `.env.production`.
+The production compose file runs Backend + Frontend + Nginx + Cloudflare Tunnel as containers. The backend reads its settings from `.env.production`.
+
+Pass `--env-file .env.production` on every command: Compose itself takes `BACKOFFICE_PORT`
+and `CLOUDFLARED_CONFIG_DIR` only from that file (without the flag it reads `.env`, and
+uses the defaults `8080` and `~/.cloudflared`).
 
 ```bash
-docker compose -f docker-compose.production.yml up -d
+# migrations: first install, and every update
+docker compose --env-file .env.production -f docker-compose.production.yml run --rm backend alembic upgrade head
+
+# with cloudflared on the host (section 5)
+docker compose --env-file .env.production -f docker-compose.production.yml up -d backend frontend nginx
+
+# or with the cloudflared container
+docker compose --env-file .env.production -f docker-compose.production.yml up -d
 ```
 
 Services:
@@ -183,7 +228,24 @@ Services:
 - `nginx` — Reverse proxy on `127.0.0.1:8080`
 - `cloudflared` — Tunnel to Cloudflare
 
-The `cloudflared` service reads tunnel credentials from `~/.cloudflared` (or the path set in `CLOUDFLARED_CONFIG_DIR`).
+The `cloudflared` service mounts `~/.cloudflared` (or the path set in `CLOUDFLARED_CONFIG_DIR`)
+at `/etc/cloudflared` and runs `tunnel run backoffice`. Inside the container `localhost` is
+the container itself and the host's paths do not exist, so its `config.yml` must point at
+the nginx container and the mounted credentials:
+
+```yaml
+tunnel: <tunnel-id>
+credentials-file: /etc/cloudflared/<tunnel-id>.json
+
+ingress:
+  - hostname: backoffice.yourdomain.com
+    service: http://nginx:80
+  - service: http_status:404
+```
+
+The web app calls the API on its own origin (`/api/...`, routed by nginx), so the frontend
+needs no API URL. Adding Postgres or MinIO to this stack: [Database](database.md) and
+[Storage](storage.md).
 
 ---
 
@@ -226,7 +288,10 @@ migrating: `docker compose -f docker-compose.production.yml stop backend`.
 
 ## 10. Monitoring and Logs
 
-Logs are written to `./logs/` (mounted into the backend container).
+The launchd service (section 4) writes its logs to `./logs/` (`backoffice.log` and
+`backoffice.error.log`). The containers log to Docker; read them with
+`docker compose ... logs` (`./logs/` is mounted into the backend container, but the
+server logs to stdout).
 
 ```bash
 # Tail live logs
