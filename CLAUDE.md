@@ -89,5 +89,6 @@ scripts/                  # Dev/test/deploy scripts
 | Several companies | [docs/multi-company.md](docs/multi-company.md) |
 | Operator feedback | [docs/feedback.md](docs/feedback.md) |
 | Server setup | [docs/server-setup.md](docs/server-setup.md) |
+| Backups and restore | [docs/backup.md](docs/backup.md) |
 | Upgrading | [docs/upgrading.md](docs/upgrading.md) |
 | Roadmap | [ROADMAP.md](ROADMAP.md) |
