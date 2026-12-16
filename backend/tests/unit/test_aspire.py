@@ -371,6 +371,24 @@ class TestHTTP:
         assert second.headers["Authorization"] == "Bearer tok-1"
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("setting, expected", [(None, None), ("", None), ("http://100.64.0.1:8118", "http://100.64.0.1:8118")])
+    async def test_proxy_setting(self, configured, monkeypatch, setting, expected):
+        # Login and API calls both go through ASPIRE_PROXY_URL when it is set, and direct otherwise.
+        monkeypatch.setattr(settings, "ASPIRE_PROXY_URL", setting)
+        proxies: list = []
+        transport = httpx.MockTransport(
+            lambda r: httpx.Response(200, json={"access_token": "t", "expires_in": 900} if r.url.path.endswith("/login") else {"data": []})
+        )
+
+        def client(**kw):
+            proxies.append(kw.pop("proxy"))
+            return _RealAsyncClient(transport=transport, **kw)
+
+        with patch.object(aspire_mod.httpx, "AsyncClient", client):
+            assert await AspireProvider().sync_balances() == []
+        assert proxies == [expected, expected]
+
+    @pytest.mark.asyncio
     async def test_retries_once_on_401(self, configured):
         tokens = iter(["stale", "fresh"])
         seen: list[str] = []

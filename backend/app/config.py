@@ -65,6 +65,9 @@ class Settings(BaseSettings):
     ASPIRE_API_KEY: str | None = None
     ASPIRE_BASE_URL: str = "https://api.aspireapp.com/public/v1"
     ASPIRE_SYNC_LOOKBACK_DAYS: int = 365
+    # Aspire allows API calls only from the IP addresses it has on file. A server elsewhere can send
+    # just the Aspire calls through an allowed machine: an HTTP proxy URL, e.g. http://100.x.y.z:8118.
+    ASPIRE_PROXY_URL: str | None = None
     # Coinbase App API (read-only CDP Secret API key, ECDSA/ES256).
     COINBASE_API_KEY_NAME: str | None = None  # organizations/{org_id}/apiKeys/{key_id}
     COINBASE_API_PRIVATE_KEY: str | None = None  # EC PEM; "\n" escapes allowed on one line

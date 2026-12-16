@@ -172,7 +172,7 @@ class AspireProvider(
                 0,
                 "ASPIRE_CLIENT_ID and ASPIRE_API_KEY must be configured",
             )
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with httpx.AsyncClient(timeout=30, proxy=settings.ASPIRE_PROXY_URL or None) as client:
             resp = await client.post(
                 f"{settings.ASPIRE_BASE_URL}/login",
                 headers={"Content-Type": "application/json"},
@@ -200,7 +200,7 @@ class AspireProvider(
 
         async def _send(token: str) -> httpx.Response:
             headers["Authorization"] = f"Bearer {token}"
-            async with httpx.AsyncClient(timeout=30) as client:
+            async with httpx.AsyncClient(timeout=30, proxy=settings.ASPIRE_PROXY_URL or None) as client:
                 return await client.request(
                     method,
                     f"{settings.ASPIRE_BASE_URL}{path}",
