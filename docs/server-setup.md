@@ -147,6 +147,11 @@ launchctl list | grep backoffice
 
 ## 5. DNS — Cloudflare Tunnel
 
+> **Finish the first run before the server is public.** Until the first administrator exists,
+> anyone who can reach the server can start setup and create that administrator
+> ([#62](https://github.com/BufferLine/backoffice/issues/62)). So run [section 8](#8-first-run)
+> over `http://127.0.0.1:8080` (or your tailnet) *before* starting the tunnel.
+
 Cloudflare Tunnel routes traffic from your domain to `localhost` without opening inbound firewall ports.
 
 ### Install cloudflared
@@ -257,13 +262,17 @@ SSL is handled automatically by Cloudflare. Your server only serves HTTP to loca
 
 ## 8. First Run
 
-After the server is running, initialize the system:
+After the server is running, and **before it is reachable from the internet** (see the note in
+section 5), initialize the system from the server itself:
 
 ```bash
-acct init --api-url https://backoffice.yourdomain.com
+acct init --api-url http://127.0.0.1:8080
 ```
 
-Follow the [Onboarding guide](onboarding.md) to complete setup.
+It prints a setup link on `API_BASE_URL`. Open it with the host replaced by
+`http://127.0.0.1:8080` (keep `/setup?token=...`), and create the administrator. Only then start
+the tunnel, and sign in from elsewhere with `acct login --api-url https://backoffice.yourdomain.com`.
+Follow the [Onboarding guide](onboarding.md) for the rest.
 
 ---
 
