@@ -47,10 +47,10 @@ FEEDBACK_UPSTREAM_URL=https://inbox.example.com/v1/feedback   # your own or anot
 FEEDBACK_INSTALL_ID=<uuid>                              # optional: fixed installation id
 ```
 
-The default is BufferLine's inbox (`DEFAULT_FEEDBACK_UPSTREAM_URL` in
-`backend/app/config.py`). Only your backend connects to it (outbound HTTPS); operator
-machines never do, so a backoffice served only on a private network (e.g. a tailnet) works
-as long as the server can reach the internet. `acct feedback status` shows where feedback
+The default is BufferLine's inbox, `https://feedback.bufferline.org/v1/feedback`
+(`DEFAULT_FEEDBACK_UPSTREAM_URL` in `backend/app/config.py`). Only your backend connects to
+it (outbound HTTPS); operator machines never do, so a backoffice served only on a private
+network (e.g. a tailnet) works as long as the server can reach the internet. `acct feedback status` shows where feedback
 goes for a profile.
 
 The `feedback:send` permission is in every default role (superadmin, admin, accountant,

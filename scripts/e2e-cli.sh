@@ -775,16 +775,19 @@ fi
 fi  # LOAN_ID guard
 
 # -------------------------------------------------------------------------
-# Feedback — the E2E server has no feedback inbox configured, so nothing may leave it
+# Feedback — the E2E server must run with FEEDBACK_UPSTREAM_URL="" (no inbox), so nothing
+# may leave it. If it has one (the default is BufferLine's live inbox), skip the real send.
 # -------------------------------------------------------------------------
 echo ""
 echo "[Feedback]"
 
+FEEDBACK_OFF=0
 OUTPUT=$(acct_run feedback status)
 if echo "$OUTPUT" | grep -q "nothing can be sent"; then
   pass "acct feedback status (not configured)"
+  FEEDBACK_OFF=1
 else
-  fail "acct feedback status" "$OUTPUT"
+  fail "acct feedback status" "start the E2E server with FEEDBACK_UPSTREAM_URL=\"\": $OUTPUT"
 fi
 
 OUTPUT=$(acct_run feedback send "e2e: confusing help text" --category idea --dry-run)
@@ -794,11 +797,15 @@ else
   fail "acct feedback send --dry-run" "$OUTPUT"
 fi
 
-OUTPUT=$(acct_run feedback send "e2e: should not leave" --yes)
-if echo "$OUTPUT" | tr -s '\n ' ' ' | grep -q "Nothing was sent"; then
-  pass "acct feedback send refuses without an upstream"
+if [ "$FEEDBACK_OFF" = 1 ]; then
+  OUTPUT=$(acct_run feedback send "e2e: should not leave" --yes)
+  if echo "$OUTPUT" | tr -s '\n ' ' ' | grep -q "Nothing was sent"; then
+    pass "acct feedback send refuses without an upstream"
+  else
+    fail "acct feedback send without upstream" "$OUTPUT"
+  fi
 else
-  fail "acct feedback send without upstream" "$OUTPUT"
+  fail "acct feedback send without upstream" "skipped: the server has an inbox, a real send would leave"
 fi
 
 # -------------------------------------------------------------------------
