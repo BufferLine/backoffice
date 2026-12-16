@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "backoffice-cli"
-version = "0.1.0"
+dynamic = ["version"]  # acct/__init__.py
 description = "CLI for Backoffice Operations System"
 requires-python = ">=3.12"
 dependencies = [
@@ -19,6 +19,9 @@ acct = "acct.main:app"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.hatch.version]
+path = "acct/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["acct"]

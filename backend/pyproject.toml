@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "backoffice-backend"
-version = "0.1.0"
+dynamic = ["version"]  # app/version.py
 description = "Backoffice operations system backend"
 requires-python = ">=3.12"
 dependencies = [
@@ -44,6 +44,9 @@ testpaths = ["tests"]
 python_files = ["test_*.py"]
 python_classes = ["Test*"]
 python_functions = ["test_*"]
+
+[tool.hatch.version]
+path = "app/version.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["app"]

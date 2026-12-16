@@ -122,6 +122,9 @@ echo "[2. Authentication]"
 ME=$(api "$API_URL/api/auth/me")
 check "Get current user"   "echo '$ME'" "${TEST_EMAIL:-admin@test.local}"
 check "Has superadmin role" "echo '$ME'" "superadmin"
+check "Version, no sign-in"   "curl -s '$API_URL/api/version'" '"version":"'
+VERSION_JSON=$(api "$API_URL/api/version")
+check "Database migrated"     "echo '$VERSION_JSON'" '"pending":false'
 
 # -------------------------------------------------------------------------
 # Step 3: Client

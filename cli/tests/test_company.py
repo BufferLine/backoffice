@@ -90,6 +90,7 @@ def test_changes_name_the_company_on_stderr(capsys):
 
     class _Resp:
         status_code = 200
+        headers: dict = {}
 
     class _Client:
         def __enter__(self):

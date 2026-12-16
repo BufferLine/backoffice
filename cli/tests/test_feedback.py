@@ -73,12 +73,15 @@ def test_dry_run_shows_payload_and_sends_nothing(runner, server):
 
 
 def test_yes_sends_exactly_the_shown_fields(runner, server):
-    result = runner.invoke(app, ["feedback", "send", "add a cashflow report", "-c", "idea", "--yes"])
+    with patch("acct.commands.feedback.cli_commit", return_value="0123456789abcdef"):
+        result = runner.invoke(app, ["feedback", "send", "add a cashflow report", "-c", "idea", "--yes"])
     assert result.exit_code == 0, result.output
     assert "Feedback sent: f-1" in result.output
+    assert "(0123456789ab)" in result.output  # the commit is shown before it is sent
     [post] = server.posts
     body = json.loads(post.content)
-    assert set(body) == {"category", "text", "cli_version"}
+    assert set(body) == {"category", "text", "cli_version", "cli_commit"}
+    assert body["cli_commit"] == "0123456789ab"
     assert body["category"] == "idea" and body["text"] == "add a cashflow report"
     assert str(post.url).startswith(PROD)
     assert post.headers["Authorization"] == "Bearer prod-token"

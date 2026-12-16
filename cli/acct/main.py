@@ -12,7 +12,7 @@ from acct.commands import company, user
 from acct.api_client import api_post
 from acct import config
 from acct.config import save_credentials
-from acct.formatters import print_error, print_success
+from acct.formatters import print_error, print_json, print_success
 
 app = typer.Typer(
     name="acct",
@@ -83,6 +83,15 @@ AGENT_GUIDE = """
 
 You are operating a Singapore-based backoffice system for invoicing, payroll,
 expenses, payments, and double-entry bookkeeping.
+
+## Versions: check first
+
+  acct version                                 # This CLI's release, and the server's
+
+If it warns that the CLI and the server differ, or that the server's database has
+pending migrations, tell the user before doing anything else; don't work around it.
+Updating is the user's decision: 'acct update' for the CLI; the server is updated by
+its operator on the server (scripts/update.sh, docs/upgrading.md).
 
 ## Companies (legal entities)
 
@@ -214,6 +223,101 @@ Rules:
 
 Run 'acct <command> --help' for detailed usage of any command.
 """
+
+
+@app.command("version")
+def version_cmd() -> None:
+    """Show this CLI's release and the server's (version, commit, database migrations)."""
+    from acct import __version__
+    from acct import version as v
+    import httpx
+
+    api_url = config.get_api_url()
+    info: dict = {"cli": {"version": __version__, "commit": v.cli_commit(), "installed": v.install_kind()}}
+    server: dict = {"url": api_url}
+    try:
+        server.update(v.server_version(api_url))
+    except (httpx.HTTPError, ValueError) as e:
+        server["error"] = str(e) or type(e).__name__
+    info["server"] = server
+    print_json(info)
+    warning = v.compare(server.get("version"))
+    if warning:
+        typer.echo(f"warning: {warning}", err=True)
+    if (server.get("schema") or {}).get("pending"):
+        typer.echo("warning: the server's database has migrations that haven't run; "
+                   "its operator runs them (scripts/update.sh, docs/upgrading.md)", err=True)
+
+
+@app.command()
+def update(
+    check: bool = typer.Option(False, "--check", help="Only say whether a newer release exists"),
+    to: Optional[str] = typer.Option(None, "--to", help="Install this release (e.g. v0.2.0) instead of the latest"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="Don't ask before installing"),
+) -> None:
+    """Update this CLI to the latest release (or --to one). It never changes the server."""
+    import subprocess
+    from acct import __version__
+    from acct import version as v
+
+    try:
+        rel = v.release(to) if to else v.latest_release()
+    except v.ReleaseError as e:
+        print_error(str(e))
+        raise typer.Exit(1)
+    if rel is None:
+        print_error(f"no release {to} in {v.REPO}" if to else f"{v.REPO} has no releases yet")
+        raise typer.Exit(1)
+    target = rel["tag"]
+    typer.echo(f"acct {__version__}; {'release' if to else 'latest release'}: {target}  {rel['url']}")
+    current, wanted = v.parse(__version__), v.parse(target)
+    if not to and current and wanted and current >= wanted:
+        typer.echo("acct is up to date.")
+        _server_update_hint(target)
+        return
+    # Release notes come from commit messages: no control or invisible characters on the terminal.
+    from acct.commands.feedback import HIDDEN_CHARS
+
+    notes = [HIDDEN_CHARS.sub("", line) for line in rel["notes"].strip().splitlines()]
+    if notes:
+        typer.echo("")
+        for line in notes[:40]:
+            typer.echo(f"  {line}")
+        if len(notes) > 40:
+            typer.echo(f"  ... ({len(notes) - 40} more lines: {rel['url']})")
+        typer.echo("")
+    if check:
+        typer.echo(f"Install it with: acct update{' --to ' + target if to else ''}")
+        _server_update_hint(target)
+        return
+    command = v.install_command(target)
+    if command is None:
+        print_error("acct runs from a checkout of the repository: update it there "
+                    f"(git fetch --tags && git checkout {target}), not with acct update.")
+        raise typer.Exit(1)
+    typer.echo("Will run: " + " ".join(command))
+    if not yes:
+        typer.confirm("Install it?", abort=True)
+    code = subprocess.call(command)
+    if code != 0:
+        print_error(f"the install failed (exit {code}); acct {__version__} is unchanged")
+        raise typer.Exit(code)
+    print_success(f"acct {target} installed")
+    _server_update_hint(target)
+
+
+def _server_update_hint(target: str) -> None:
+    """Say how the server catches up, if it runs an older release. Never updates it."""
+    from acct import version as v
+    import httpx
+
+    try:
+        server = v.server_version(config.get_api_url()).get("version")
+    except (httpx.HTTPError, ValueError):
+        return
+    if v.parse(server) and v.parse(target) and v.parse(server) < v.parse(target):
+        typer.echo(f"The server ({config.get_api_url()}) runs {server}. Its operator updates it on the "
+                   f"server: scripts/update.sh --to {target} (docs/upgrading.md).")
 
 
 @app.command()

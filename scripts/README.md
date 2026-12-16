@@ -18,9 +18,16 @@
 |--------|-------------|
 | `setup-production.sh` | One-time server setup (venv, deps, CLI, migrations, service) |
 | `install-service.sh` | Generate and install macOS launchd service plist |
-| `update.sh` | Pull latest code, install deps, back up, run migrations, restart service |
+| `update.sh` | Update to the latest release (or `--to vX.Y.Z`): back up, install, migrate, restart, roll back on failure ([guide](../docs/upgrading.md)) |
 | `backup.sh` | Back up the database: encrypted dump, kept locally and uploaded off-site ([guide](../docs/backup.md)) |
 | `restore.sh` | Restore a backup into an empty database and re-apply company isolation |
+
+## Releases (maintainers)
+
+| Script | Description |
+|--------|-------------|
+| `release.sh X.Y.Z` | Set the version everywhere and open the release PR; merging it publishes the release ([guide](../docs/releasing.md)) |
+| `release-notes.sh [FROM] [TO]` | Release notes from conventional commits: migrations and breaking changes first |
 
 ## Environment Variables
 

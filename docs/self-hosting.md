@@ -140,21 +140,24 @@ API origin would need a build argument in `frontend/Dockerfile`.
 
 ## Updating the Docker stack
 
-`scripts/update.sh` drives the launchd service, not Docker. With Docker, back up first
-([Backups](backup.md)), then:
+`scripts/update.sh` drives the launchd service, not Docker (an automated Docker update is
+[#64](https://github.com/BufferLine/backoffice/issues/64)). Update to a release
+([Upgrading](upgrading.md); read its notes first):
 
 ```bash
 dc() { docker compose --env-file .env.production \
   -f docker-compose.production.yml -f docker-compose.selfhost.yml "$@"; }   # drop the second -f if you have no such file
 
-git pull origin main
-dc build                                   # new code; `up -d` alone keeps the old images
-dc stop backend                            # a running server holds locks the migration needs
+git fetch --tags origin && git checkout v0.3.0                    # the release
+BACKOFFICE_COMMIT=$(git rev-parse HEAD) dc build                   # new images; `up -d` alone keeps the old ones
+dc stop backend                                                    # no writes after the backup; the migration needs its locks
+scripts/backup.sh --env-file .env.backup                           # Backups (backup.md); stop here if it fails
 dc run --rm backend alembic upgrade head
-dc up -d backend frontend nginx            # add cloudflared if you run the tunnel container
+dc up -d backend frontend nginx                                    # add cloudflared if you run the tunnel container
 ```
 
-Read [Upgrading](upgrading.md) before an update that lists breaking changes.
+If the migration fails it changes nothing: check out the previous release, `dc build`, and
+`dc up -d` again.
 
 ## After it runs
 

@@ -95,4 +95,5 @@ scripts/                  # Dev/test/deploy scripts
 | Server setup | [docs/server-setup.md](docs/server-setup.md) |
 | Backups and restore | [docs/backup.md](docs/backup.md) |
 | Upgrading | [docs/upgrading.md](docs/upgrading.md) |
+| Releasing (versions, tags, release notes) | [docs/releasing.md](docs/releasing.md) |
 | Roadmap | [ROADMAP.md](ROADMAP.md) |

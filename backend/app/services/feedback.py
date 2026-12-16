@@ -12,12 +12,12 @@ import json
 import re
 import uuid
 from dataclasses import dataclass
-from importlib import metadata
 from typing import Any, Optional
 
 import httpx
 
 from app.config import settings
+from app.version import __version__, commit
 
 TIMEOUT_SECONDS = 10.0
 SERVICE = "backoffice"  # this service's name in the shared BufferLine feedback inbox
@@ -39,10 +39,7 @@ def strip_hidden(text: str) -> str:
 
 
 def backend_version() -> str:
-    try:
-        return metadata.version("backoffice-backend")
-    except metadata.PackageNotFoundError:
-        return "unknown"
+    return __version__
 
 
 def install_id() -> str:
@@ -60,8 +57,11 @@ def build_payload(feedback_id: uuid.UUID, data: dict[str, Any]) -> dict[str, Any
         if value is not None:
             payload[field] = strip_hidden(value) if isinstance(value, str) else value
     meta = {"backend_version": backend_version()}
-    if data.get("cli_version"):
-        meta["cli_version"] = strip_hidden(data["cli_version"])
+    if commit():
+        meta["backend_commit"] = commit()[:12]
+    for field in ("cli_version", "cli_commit"):
+        if data.get(field):
+            meta[field] = strip_hidden(data[field])[:200]
     payload["meta"] = meta
     return payload
 
