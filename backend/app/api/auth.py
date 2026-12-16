@@ -291,7 +291,8 @@ async def change_password(
     (an account someone else created, with a password they chose, becomes yours alone)."""
     user = identity.user
     if not verify_password(body.current_password, user.password_hash):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Current password is wrong")
+        # Not 401: the session is fine, and clients refresh and retry on a 401.
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is wrong")
     user.password_hash = hash_password(body.new_password)
     await end_sessions(db, user)
     await db.flush()

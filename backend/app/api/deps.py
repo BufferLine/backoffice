@@ -205,8 +205,8 @@ async def get_password_login(
     identity: Annotated[AuthenticatedUser, Depends(get_identity)],
 ) -> AuthenticatedUser:
     """The caller, logged in with a password (JWT), not an API token. For managing
-    API tokens: a token must not mint, list or revoke tokens (a leaked token could
-    otherwise outlive its own revocation)."""
+    API tokens and the password: a token must not mint, list or revoke tokens, nor
+    change the password (a leaked token could otherwise outlive its own revocation)."""
     if identity.token_companies is not None:
-        raise _password_login_required("manage API tokens")
+        raise _password_login_required("manage API tokens or your password")
     return identity

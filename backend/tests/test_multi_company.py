@@ -592,7 +592,7 @@ async def test_password_reset_and_change_end_older_sessions(client: AsyncClient)
 
     # A reset applies even for an existing member, and ends every older session.
     resp = await client.post(f"/api/companies/{ctx['a']}/members", headers=group, json={
-        "email": email, "role": "viewer", "reset_password": True, "password": "NewPassw0rd1"})
+        "email": email, "reset_password": True, "password": "NewPassw0rd1"})
     assert resp.status_code == 200, resp.text
     assert (await client.get("/api/auth/me", headers=old_access)).status_code == 401
     assert (await client.get("/api/auth/me", headers={"Authorization": f"Bearer {old_api_token}"})).status_code == 401
@@ -606,10 +606,82 @@ async def test_password_reset_and_change_end_older_sessions(client: AsyncClient)
     current = {"Authorization": f"Bearer {create_access_token(user.id, version)}"}
     resp = await client.post("/api/auth/password", headers=current,
                              json={"current_password": "wrong", "new_password": "Another1Passw0rd"})
-    assert resp.status_code == 401
+    assert resp.status_code == 400  # not 401: clients would refresh and send it again
     resp = await client.post("/api/auth/password", headers=current,
                              json={"current_password": "NewPassw0rd1", "new_password": "Another1Passw0rd"})
     assert resp.status_code == 200, resp.text
     assert (await client.get("/api/auth/me", headers=current)).status_code == 401
     fresh = {"Authorization": f"Bearer {resp.json()['access_token']}"}
     assert (await client.get("/api/auth/me", headers=fresh)).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_a_reset_is_seen_in_every_company_and_grants_nothing(client: AsyncClient):
+    """B deactivated the account; a reset made in A reactivates it, so B's audit must show it."""
+    from app.models.audit import AuditLog
+
+    group, a, b = ctx["group"], ctx["a"], ctx["b"]
+    email = f"both-{uuid.uuid4().hex[:6]}@test.com"
+    assert (await client.post(f"/api/companies/{a}/members", headers=group, json={
+        "email": email, "role": "viewer", "name": "Both", "password": "OldPassw0rd1"})).status_code == 200
+    assert (await client.post(f"/api/companies/{b}/members", headers=group, json={
+        "email": email, "role": "viewer", "existing": True})).status_code == 200
+    async with ApiSessionLocal() as s:
+        user = (await s.execute(select(User).where(User.email == email))).scalar_one()
+    resp = await client.patch(f"/api/users/{user.id}", json={"is_active": False}, headers={**group, "X-Company": b})
+    assert resp.status_code == 200, resp.text
+
+    # No role: a reset only. Unknown or non-member accounts still need one.
+    resp = await client.post(f"/api/companies/{a}/members", headers=group, json={
+        "email": email, "reset_password": True, "password": "NewPassw0rd1"})
+    assert resp.status_code == 200, resp.text
+    resp = await client.post(f"/api/companies/{a}/members", headers=group, json={
+        "email": f"nobody-{uuid.uuid4().hex[:6]}@test.com", "reset_password": True, "password": "NewPassw0rd1"})
+    assert resp.status_code == 422
+    roles = (await client.get(f"/api/users/{user.id}", headers={**group, "X-Company": a})).json()["roles"]
+    assert sorted(r["name"] if isinstance(r, dict) else r for r in roles) == ["viewer"]
+
+    async with ApiSessionLocal() as s:
+        await set_company_context(s, uuid.UUID(ctx[f"{b}_id"]))
+        seen_in_b = (await s.execute(select(AuditLog.input_json).where(
+            AuditLog.entity_id == user.id, AuditLog.action == "user.password_reset"))).scalars().all()
+    assert seen_in_b == [{"email": email, "reset_in": a, "reactivated": True}]
+
+    # A group admin's own password goes through change-password, not a reset.
+    me = (await client.get("/api/auth/me", headers=group)).json()["email"]
+    resp = await client.post(f"/api/companies/{a}/members", headers=group, json={
+        "email": me, "reset_password": True, "password": "NewPassw0rd1"})
+    assert resp.status_code == 409 and "change-password" in resp.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_an_account_left_in_no_company_is_deactivated_whoever_removes_the_role(client: AsyncClient):
+    """Otherwise a group admin could later give it a role elsewhere without the add-member warning."""
+    group, a, b = ctx["group"], ctx["a"], ctx["b"]
+    email = f"left-{uuid.uuid4().hex[:6]}@test.com"
+    assert (await client.post(f"/api/companies/{a}/members", headers=group, json={
+        "email": email, "role": "viewer", "name": "Left", "password": "OldPassw0rd1"})).status_code == 200
+    async with ApiSessionLocal() as s:
+        user = (await s.execute(select(User).where(User.email == email))).scalar_one()
+        viewer = (await s.execute(select(Role).where(Role.name == "viewer"))).scalar_one()
+    resp = await client.delete(f"/api/users/{user.id}/roles/{viewer.id}", headers={**group, "X-Company": a})
+    assert resp.status_code == 200, resp.text
+    assert not await _can_sign_in(email, "OldPassw0rd1")
+    resp = await client.post(f"/api/users/{user.id}/roles", json={"role_id": str(viewer.id)},
+                             headers={**group, "X-Company": b})
+    assert resp.status_code == 409 and "add-member" in resp.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_setup_init_run_again_takes_the_new_name_for_the_oldest_company():
+    from app.api.setup import _setup_company
+    from app.services.company import integration_company
+
+    async with ApiSessionLocal() as s:
+        try:
+            company = await _setup_company(s, "Renamed At Setup Pte")
+            assert company.name == "Renamed At Setup Pte"
+            # The same company the env integrations belong to.
+            assert company.id == (await integration_company(s)).id
+        finally:
+            await s.rollback()

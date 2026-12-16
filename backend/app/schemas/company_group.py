@@ -48,7 +48,8 @@ class CompanyUpdate(BaseModel):
 
 class MemberAdd(BaseModel):
     email: EmailStr
-    role: str  # role name, e.g. "accountant"
+    # Role name, e.g. "accountant". Optional only to reset the password of a member.
+    role: str | None = None
     # Only to create a user who does not exist yet (e.g. staff of a newly added company).
     name: str | None = None
     password: str | None = None

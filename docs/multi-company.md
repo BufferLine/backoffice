@@ -73,12 +73,17 @@ acct user revoke --email a@x.com                 # leaves this company (all role
   (`--existing`: it is this person's own account) or sets a new password first
   (`--reset-password --password ...`, which also reactivates it). Otherwise an admin of one
   company could register a colleague's email first and sign in as them once they are added
-  elsewhere. For the same reason an account a company admin leaves in no company is
-  deactivated, and emails are compared ignoring case (one account per email).
-- A password reset by a group admin (`--reset-password`), a password change
-  (`acct auth change-password`), or deactivating an account signs it out everywhere: older
-  access and refresh tokens and all of its API tokens stop working. Anyone given an account
-  someone else created should change its password first.
+  elsewhere. For the same reason an account left in no company (its last role removed) is
+  deactivated, unless it is a group administrator's, and emails are compared ignoring case
+  (one account per email).
+- A password reset by a group admin (`--reset-password`; without `--role` for someone who is
+  already a member), a password change (`acct auth change-password`), or deactivating an
+  account signs it out everywhere: older access and refresh tokens and all of its API tokens
+  stop working. A reset is audited in each of the account's companies, with whether it
+  reactivated the account. Group admins change their own password with
+  `change-password`, not a reset. Anyone given an account someone else created should change
+  its password first (`acct auth change-password` or `POST /api/auth/password`; the web app
+  has no screen for it yet).
 - A user's account (name, active) is shared by every company they work for: changing it
   for someone who also works elsewhere, or for a group administrator, needs a group
   administrator, and the change is audited in each of their companies. To take someone out

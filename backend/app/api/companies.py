@@ -138,10 +138,20 @@ async def add_member(
     A user who does not exist yet is created when name and password are given.
     """
     company = await _company_or_404(db, code)
-    role = (await db.execute(select(Role).where(Role.name == body.role))).scalar_one_or_none()
-    if role is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Role '{body.role}' not found")
+    role = None
+    if body.role is not None:
+        role = (await db.execute(select(Role).where(Role.name == body.role))).scalar_one_or_none()
+        if role is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Role '{body.role}' not found")
     user = await find_user_by_email(db, body.email)
+    if role is None and not (body.reset_password and user is not None
+                             and company.id in await member_company_ids(db, user.id)):
+        raise HTTPException(status_code=422, detail="role is required, except to reset the password of a member (CLI: --role)")
+    if user is not None and body.reset_password and user.id == admin.id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="To change your own password use POST /api/auth/password (CLI: acct auth change-password)",
+        )
     created = reset = False
     if user is not None and (body.name or (body.password and not body.reset_password)):
         raise HTTPException(
@@ -156,9 +166,18 @@ async def add_member(
         if not body.password:
             raise HTTPException(status_code=422, detail="reset_password needs password (CLI: --password)")
         user.password_hash = hash_password(body.password)
+        reactivated = not user.is_active
         user.is_active = True
         await end_sessions(db, user)
         reset = True
+        # Every company the account belongs to sees that its sessions ended (and that it is
+        # active again, if one of them had deactivated it).
+        for company_id in await member_company_ids(db, user.id) - {company.id}:
+            await set_company_context(db, company_id)
+            await AuditService(db).log(
+                action="user.password_reset", entity_type="user", entity_id=user.id, actor_id=admin.id,
+                input_data={"email": user.email, "reset_in": company.code, "reactivated": reactivated},
+            )
     if user is not None and not reset and company.id not in await member_company_ids(db, user.id):
         # Whoever created this account set its password, perhaps an admin of another company
         # who registered this person's email first. Adding it as it is must be a choice.
@@ -194,11 +213,13 @@ async def add_member(
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A user with this email already exists")
         created = True
 
-    if await grant_role(db, user.id, role.id, company.id) or reset:
+    granted = role is not None and await grant_role(db, user.id, role.id, company.id)
+    if granted or reset:
         await set_company_context(db, company.id)
         await AuditService(db).log(
-            action="company.member_add", entity_type="user", entity_id=user.id, actor_id=admin.id,
-            input_data={"company": company.code, "email": body.email, "role": role.name,
+            action="company.member_add" if granted else "user.password_reset", entity_type="user",
+            entity_id=user.id, actor_id=admin.id,
+            input_data={"company": company.code, "email": body.email, "role": role.name if role else None,
                         "created_user": created, "password_reset": reset},
         )
     roles = {m.company.id: [r.name for r in m.roles] for m in await list_memberships(db, admin.id, active_only=False)}

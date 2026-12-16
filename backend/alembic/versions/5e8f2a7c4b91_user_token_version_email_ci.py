@@ -18,6 +18,8 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     conn = op.get_bind()
+    # Fail rather than queue behind (and block) a running server's transactions.
+    conn.execute(text("SET LOCAL lock_timeout = '30s'"))
     op.add_column("users", sa.Column("token_version", sa.Integer(), nullable=False, server_default="0"))
 
     duplicates = conn.execute(text(

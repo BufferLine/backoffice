@@ -87,6 +87,8 @@ async def set_company_context(db: AsyncSession, company_id: uuid.UUID | None) ->
 
     Objects already loaded for another company stay in the session's identity map, so
     switch a session at most once; to work across companies, use one session per company.
+    Not inside ``begin_nested()``: a savepoint rollback would undo the setting in Postgres
+    but not here.
     """
     db.info[_INFO_KEY] = company_id
     if db.in_transaction():

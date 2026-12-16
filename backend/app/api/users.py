@@ -214,9 +214,10 @@ async def assign_role(
     user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
     memberships = await member_company_ids(db, user_id) if user is not None else set()
     if user is None or current_user.company_id not in memberships:
-        # A group admin may give a first role to an account in no company (one they created
-        # without a role). An account of another company goes through add-member, which
-        # shows whose account it is and asks for --existing or --reset-password.
+        # A group admin may give a first role to an active account in no company: only a
+        # group admin can create one (invite without a role); removing an account's last
+        # role deactivates it. An account of another company goes through add-member,
+        # which shows whose account it is and asks for --existing or --reset-password.
         if user is not None and current_user.is_group_admin and not memberships and user.is_active:
             pass
         elif user is not None and current_user.is_group_admin:
@@ -256,10 +257,11 @@ async def remove_role(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Role not assigned to this user",
         )
-    # Left in no company by a company admin: deactivate the account, so an account its
-    # creator knows the password of cannot wait, unseen, to be added to another company.
+    # Left in no company: deactivate the account, so an account its creator knows the
+    # password of cannot wait, unseen, to be added to another company. (A group admin
+    # needs no company to act.) Bringing it back takes add-member with a new password.
     deactivated = False
-    if not current_user.is_group_admin and not await member_company_ids(db, user.id):
+    if not user.is_group_admin and not await member_company_ids(db, user.id):
         user.is_active = False
         await end_sessions(db, user)
         deactivated = True

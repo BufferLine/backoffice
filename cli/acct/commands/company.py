@@ -121,7 +121,10 @@ def update(
 def add_member(
     code: str = typer.Argument(..., help="Company code"),
     email: str = typer.Option(..., "--email", help="The user's email (yours included)"),
-    role: str = typer.Option(..., "--role", help="Role name, e.g. accountant, viewer, admin, superadmin"),
+    role: Optional[str] = typer.Option(
+        None, "--role", help="Role name, e.g. accountant, viewer, admin, superadmin "
+        "(leave out with --reset-password to only reset a member's password)"
+    ),
     name: Optional[str] = typer.Option(
         None, "--name", help="Create the user if they do not exist yet (asks for their initial password)"
     ),
@@ -139,7 +142,12 @@ def add_member(
     person's own) or --reset-password (set a new password: whoever created the account knew
     the old one). Company admins add brand-new people with: acct user invite
     """
-    body: dict = {"email": email, "role": role}
+    if role is None and not reset_password:
+        print_error("--role is required (it may be left out only with --reset-password)")
+        raise typer.Exit(1)
+    body: dict = {"email": email}
+    if role:
+        body["role"] = role
     if name:
         body["name"] = name
     if name or reset_password:
@@ -152,4 +160,7 @@ def add_member(
         body["reset_password"] = True
     api_post(f"/api/companies/{code}/members", json_data=body)
     note = " (new account created)" if name else " (password reset)" if reset_password else ""
-    print_success(f"{email} is now {role} in {code}{note}")
+    if role:
+        print_success(f"{email} is now {role} in {code}{note}")
+    else:
+        print_success(f"{email}'s password was reset; their other sessions and API tokens were ended")

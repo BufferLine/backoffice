@@ -59,7 +59,8 @@ class SetupInitRequest(BaseModel):
 
 async def _setup_company(db: AsyncSession, name: str, code: Optional[str] = None) -> Company:
     """The first company of a new system, created on first use; the session acts for it."""
-    companies = await list_companies(db)
+    # Oldest first, as integration_company() picks it.
+    companies = sorted(await list_companies(db), key=lambda c: c.created_at)
     if companies:
         company = companies[0]
         if code and code != company.code:
@@ -69,6 +70,7 @@ async def _setup_company(db: AsyncSession, name: str, code: Optional[str] = None
                 detail=f"Setup already created company '{company.code}'; finish setup, then change "
                        f"the code with: acct company update {company.code} --code {code}",
             )
+        company.name = name  # init run again with another name: the latest one counts
     else:
         company = Company(code=code or code_from_name(name), name=name, is_active=True)
         db.add(company)
@@ -101,6 +103,8 @@ async def setup_init(
     body: SetupInitRequest,
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> SetupInitResponse:
+    # One init or completion at a time: two inits at once would create two companies.
+    await db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": _SETUP_LOCK_KEY})
     # Check if any user exists
     result = await db.execute(select(func.count()).select_from(User))
     user_count = result.scalar()

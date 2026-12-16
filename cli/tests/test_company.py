@@ -257,6 +257,13 @@ def test_add_member_existing_and_reset_password(runner):
         assert post.call_args.kwargs["json_data"] == {
             "email": "a@x.com", "role": "viewer", "password": "NewPassw0rd!", "reset_password": True}
         assert "(password reset)" in result.output
+        # Reset only: no role is granted.
+        result = runner.invoke(app, ["company", "add-member", "co2", "--email", "a@x.com",
+                                     "--reset-password", "--password", "NewPassw0rd!"])
+        assert result.exit_code == 0, result.output
+        assert "role" not in post.call_args.kwargs["json_data"]
+        result = runner.invoke(app, ["company", "add-member", "co2", "--email", "a@x.com"])
+        assert result.exit_code == 1 and "--role is required" in result.output
 
 
 def test_change_password_keeps_this_profile_logged_in(runner):
