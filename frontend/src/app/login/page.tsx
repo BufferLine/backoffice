@@ -3,7 +3,8 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
-import type { AuthTokens } from "@/lib/types";
+import { clearCompany, getCompany, startCompanySession } from "@/lib/company";
+import type { AuthTokens, Me } from "@/lib/types";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -25,7 +26,16 @@ export default function LoginPage() {
       if (data.refresh_token) {
         localStorage.setItem("refresh_token", data.refresh_token);
       }
-      router.push("/");
+      const me = await api.get<Me>("/api/auth/me");
+      // A company chosen by whoever used this browser before (in any tab) is not ours.
+      startCompanySession(me.id);
+      // Our own earlier choice may be gone (removed from it, or it was deactivated).
+      const stored = getCompany();
+      if (stored && !me.companies.some((c) => c.code === stored)) {
+        clearCompany();
+      }
+      // One company: nothing to choose. Several: pick one first. None: Settings explains.
+      router.push(me.companies.length === 1 ? "/" : "/settings");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Login failed");
     } finally {

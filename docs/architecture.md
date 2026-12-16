@@ -27,7 +27,7 @@ System design, data model, and key subsystems.
                     │   FastAPI Backend   │
                     │                    │
                     │  ┌──────────────┐  │
-                    │  │  API Layer   │  │  ~152 endpoints
+                    │  │  API Layer   │  │  ~170 endpoints
                     │  │  (RBAC)      │  │
                     │  └──────┬───────┘  │
                     │  ┌──────▼───────┐  │
@@ -46,7 +46,7 @@ System design, data model, and key subsystems.
    ┌──────────▼──────────┐       ┌────────────▼──────────┐
    │    PostgreSQL 16     │       │   Object Storage       │
    │  (Supabase / local)  │       │  (R2 / MinIO)          │
-   │   37 tables          │       │  PDFs, receipts,       │
+   │   39 tables          │       │  PDFs, receipts,       │
    └─────────────────────┘       │  export ZIPs           │
                                   └────────────────────────┘
 ```
@@ -63,8 +63,8 @@ Key modules:
 
 | Module | Description |
 |--------|-------------|
-| `api/` | REST endpoints with RBAC decorators (~152 endpoints) |
-| `models/` | SQLAlchemy models (37 tables) |
+| `api/` | REST endpoints with RBAC decorators (~170 endpoints) |
+| `models/` | SQLAlchemy models (39 tables) |
 | `schemas/` | Pydantic request/response schemas |
 | `services/` | Business logic (invoice, payroll, export, etc.) |
 | `state_machines/` | Transition validation (draft → issued → paid) |
@@ -90,19 +90,22 @@ Next.js 16.2.0 + TypeScript + Tailwind. Thin dashboard: list, detail, approve, a
 
 ## Data Model
 
-37 tables grouped by domain.
+39 tables grouped by domain.
 
 ### Identity & Config
 
 | Table | Description |
 |-------|-------------|
-| `users` | Admin and operator accounts |
+| `companies` | Legal entities of the group; every financial record belongs to one ([multi-company.md](multi-company.md)) |
+| `users` | Admin and operator accounts, shared by the group (`is_group_admin`) |
 | `roles` | Named roles for RBAC |
 | `permissions` | Domain-scoped permission strings |
 | `role_permissions` | Join table: roles ↔ permissions |
-| `user_roles` | Join table: users ↔ roles |
+| `user_roles` | Membership: a user's role in one company |
 | `api_tokens` | Long-lived API tokens for CLI/agent access |
-| `company_settings` | Company profile, branding, GST, bank details |
+| `api_token_companies` | Each token's company filter |
+| `companies` | The group's companies (legal entities): code, name, active |
+| `company_settings` | Company profile, branding, GST, bank details (one row per company) |
 | `currencies` | Supported currencies with symbol and precision |
 | `setup_tokens` | One-time setup URLs (expire after 1 hour) |
 
@@ -231,7 +234,10 @@ draft ──confirm──→ confirmed ──reimburse──→ reimbursed
 
 ## Database Security & Accounting Model
 
-**Row Level Security (RLS)** is enabled on all public schema tables to enforce tenant isolation and multi-user access control at the database layer.
+**Row Level Security (RLS)** isolates companies at the database layer: every company-scoped
+table has `company_id` and a policy that limits each transaction to the company it acts for,
+under the non-bypass role `backoffice_tenant`; composite foreign keys keep references within
+one company. See [multi-company.md](multi-company.md).
 
 **Account Balances** are calculated dynamically from confirmed journal lines using debit-normal (asset, expense) or credit-normal (liability, equity, revenue) conventions:
 - Assets/Expenses: balance = sum(debits) - sum(credits)
@@ -243,7 +249,9 @@ Journal entries must be explicitly confirmed before impacting account balances.
 
 ## Auth & RBAC
 
-JWT-based authentication. Permissions are domain-scoped strings:
+JWT-based authentication. Tokens carry identity only; permissions come from the user's
+roles in the company the request acts for (`X-Company`, or the user's only company), loaded
+per request. Permissions are domain-scoped strings:
 
 ```
 invoice:read      invoice:write     invoice:finalize

@@ -5,12 +5,12 @@ from datetime import datetime, timedelta, timezone
 
 import bcrypt
 from jose import JWTError, jwt
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.config import settings
-from app.models.user import ApiToken, Permission, Role, User, role_permissions, user_roles
+from app.models.user import ApiToken, Permission, Role, User, api_token_companies, role_permissions, user_roles
 
 ALGORITHM = "HS256"
 
@@ -28,30 +28,48 @@ def verify_password(plain: str, hashed: str) -> bool:
 
 # --- JWT helpers ---
 
-def create_access_token(user_id: uuid.UUID, permissions: list[str]) -> str:
+def create_access_token(user_id: uuid.UUID, version: int = 0) -> str:
+    """Identity only: permissions depend on the company a request acts for, so they are
+    loaded per request (app.api.deps) instead of being frozen into the token.
+    ``version``: the user's token_version; the token stops working once it changes."""
     expire = datetime.now(timezone.utc) + timedelta(
         minutes=settings.JWT_ACCESS_TOKEN_EXPIRE_MINUTES
     )
     payload = {
         "sub": str(user_id),
         "type": "access",
-        "permissions": permissions,
+        "tv": version,
         "exp": expire,
     }
     return jwt.encode(payload, settings.JWT_SECRET, algorithm=ALGORITHM)
 
 
-def create_refresh_token(user_id: uuid.UUID) -> str:
+def create_refresh_token(user_id: uuid.UUID, version: int = 0) -> str:
     expire = datetime.now(timezone.utc) + timedelta(
         days=settings.JWT_REFRESH_TOKEN_EXPIRE_DAYS
     )
     payload = {
         "sub": str(user_id),
         "type": "refresh",
+        "tv": version,
         "jti": str(uuid.uuid4()),
         "exp": expire,
     }
     return jwt.encode(payload, settings.JWT_SECRET, algorithm=ALGORITHM)
+
+
+def token_is_current(payload: dict, user) -> bool:
+    """False for a token issued before the user's password was reset or changed."""
+    return payload.get("tv", 0) == user.token_version
+
+
+async def end_sessions(db: AsyncSession, user) -> None:
+    """Sign the user out everywhere: older access/refresh tokens and every API token stop working."""
+    user.token_version = (user.token_version or 0) + 1
+    await db.execute(
+        update(ApiToken).where(ApiToken.user_id == user.id, ApiToken.revoked_at.is_(None))
+        .values(revoked_at=datetime.now(timezone.utc))
+    )
 
 
 def verify_token(token: str) -> dict:
@@ -69,9 +87,13 @@ async def create_api_token(
     db: AsyncSession,
     user_id: uuid.UUID,
     name: str,
+    company_ids: list[uuid.UUID],
     expires_at: datetime | None = None,
 ) -> tuple[str, ApiToken]:
-    """Generate a raw token, store its hash, return (raw_token, ApiToken record)."""
+    """Generate a raw token that may act for ``company_ids`` only (its company filter),
+    store its hash, return (raw_token, ApiToken record)."""
+    if not company_ids:
+        raise ValueError("An API token needs at least one company")
     raw_token = secrets.token_urlsafe(32)
     token_hash = _hash_api_token(raw_token)
 
@@ -83,12 +105,24 @@ async def create_api_token(
     )
     db.add(api_token)
     await db.flush()
+    await db.execute(
+        api_token_companies.insert(),
+        [{"token_id": api_token.id, "company_id": c} for c in dict.fromkeys(company_ids)],
+    )
     await db.refresh(api_token)
     return raw_token, api_token
 
 
-async def verify_api_token(db: AsyncSession, raw_token: str) -> uuid.UUID | None:
-    """Verify raw API token, update last_used_at, return user_id or None."""
+async def api_token_company_ids(db: AsyncSession, token_id: uuid.UUID) -> frozenset[uuid.UUID]:
+    """The token's company filter."""
+    rows = await db.execute(
+        select(api_token_companies.c.company_id).where(api_token_companies.c.token_id == token_id)
+    )
+    return frozenset(rows.scalars().all())
+
+
+async def verify_api_token(db: AsyncSession, raw_token: str) -> ApiToken | None:
+    """Verify raw API token, update last_used_at, return the token (user and company) or None."""
     token_hash = _hash_api_token(raw_token)
     result = await db.execute(
         select(ApiToken).where(ApiToken.token_hash == token_hash)
@@ -104,18 +138,15 @@ async def verify_api_token(db: AsyncSession, raw_token: str) -> uuid.UUID | None
 
     api_token.last_used_at = now
     await db.flush()
-    return api_token.user_id
+    return api_token
 
 
 # --- User authentication ---
 
 async def authenticate_user(db: AsyncSession, email: str, password: str) -> User | None:
-    result = await db.execute(
-        select(User)
-        .where(User.email == email)
-        .options(selectinload(User.roles).selectinload(Role.permissions))
-    )
-    user = result.scalar_one_or_none()
+    from app.services.company import find_user_by_email
+
+    user = await find_user_by_email(db, email)
     if user is None:
         return None
     if not user.is_active:
@@ -125,17 +156,17 @@ async def authenticate_user(db: AsyncSession, email: str, password: str) -> User
     return user
 
 
-async def get_user_permissions(db: AsyncSession, user_id: uuid.UUID) -> list[str]:
-    """Return list of 'domain:action' strings for the user."""
+async def get_user_permissions(db: AsyncSession, user_id: uuid.UUID, company_id: uuid.UUID) -> list[str]:
+    """Return the 'domain:action' strings the user holds in one company."""
     result = await db.execute(
         select(Permission)
         .join(role_permissions, Permission.id == role_permissions.c.permission_id)
         .join(Role, Role.id == role_permissions.c.role_id)
         .join(user_roles, Role.id == user_roles.c.role_id)
-        .where(user_roles.c.user_id == user_id)
+        .where(user_roles.c.user_id == user_id, user_roles.c.company_id == company_id)
     )
     permissions = result.scalars().all()
-    return [f"{p.domain}:{p.action}" for p in permissions]
+    return sorted({f"{p.domain}:{p.action}" for p in permissions})
 
 
 # --- Seed / bootstrap helpers ---
@@ -273,9 +304,9 @@ async def seed_roles(db: AsyncSession, permissions_map: dict[str, Permission]) -
     await db.flush()
 
 
-async def create_superadmin(db: AsyncSession, email: str, password: str) -> None:
-    """Create superadmin user if it does not exist."""
-    result = await db.execute(select(User).where(User.email == email))
+async def create_superadmin(db: AsyncSession, email: str, password: str, company_id: uuid.UUID) -> None:
+    """Create a group admin who is superadmin of ``company_id``, if the email is new."""
+    result = await db.execute(select(User).where(func.lower(User.email) == email.strip().lower()))
     if result.scalar_one_or_none() is not None:
         return
 
@@ -292,6 +323,7 @@ async def create_superadmin(db: AsyncSession, email: str, password: str) -> None
         name="Super Admin",
         password_hash=hash_password(password),
         is_active=True,
+        is_group_admin=True,
     )
     db.add(user)
     await db.flush()
@@ -300,7 +332,7 @@ async def create_superadmin(db: AsyncSession, email: str, password: str) -> None
         # Use direct insert into junction table to avoid lazy-load issues
         from app.models.user import user_roles
         await db.execute(
-            user_roles.insert().values(user_id=user.id, role_id=superadmin_role.id)
+            user_roles.insert().values(user_id=user.id, role_id=superadmin_role.id, company_id=company_id)
         )
 
     await db.flush()

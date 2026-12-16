@@ -3,7 +3,7 @@
 from app.models.audit import AuditLog  # noqa: F401
 from app.models.bank_transaction import BankTransaction  # noqa: F401
 from app.models.client import Client  # noqa: F401
-from app.models.company import CompanySettings  # noqa: F401
+from app.models.company import Company, CompanySettings  # noqa: F401
 from app.models.currency import Currency  # noqa: F401
 from app.models.expense import Expense  # noqa: F401
 from app.models.export import ExportPack  # noqa: F401

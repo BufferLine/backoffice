@@ -214,8 +214,13 @@ scripts/update.sh
 This script:
 1. Pulls latest code from `main`
 2. Installs updated backend dependencies
-3. Runs Alembic migrations
-4. Restarts the launchd service
+3. Stops the launchd service, then runs Alembic migrations (a running server would hold
+   locks the migration needs; if the migration fails, the service stays stopped and the
+   script says so)
+4. Starts the launchd service
+
+Back up the database first. With Docker (section 6), stop the backend container before
+migrating: `docker compose -f docker-compose.production.yml stop backend`.
 
 ---
 

@@ -40,3 +40,7 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
             raise
         finally:
             await session.close()
+
+
+# Registers the per-transaction company context and row stamping on every ORM session.
+import app.tenancy  # noqa: E402,F401

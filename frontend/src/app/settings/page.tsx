@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
+import { clearCompany, getCompany, setCompany } from "@/lib/company";
 import type { Me } from "@/lib/types";
 
 const securityEvents = [
@@ -104,7 +105,12 @@ export default function SettingsPage() {
 
     async function loadAccount() {
       try {
-        const data = await api.get<Me>("/api/auth/me");
+        let data = await api.get<Me>("/api/auth/me");
+        const stored = getCompany();
+        if (stored && !data.companies.some((c) => c.code === stored)) {
+          clearCompany(); // removed from it, or it was deactivated
+          data = await api.get<Me>("/api/auth/me"); // without it: maybe your only company
+        }
         if (!cancelled) {
           setMe(data);
         }
@@ -126,6 +132,11 @@ export default function SettingsPage() {
     };
   }, []);
 
+  function switchCompany(code: string) {
+    setCompany(code);
+    window.location.reload();
+  }
+
   async function handleLogout() {
     try {
       await api.post("/api/auth/logout");
@@ -134,6 +145,7 @@ export default function SettingsPage() {
     } finally {
       localStorage.removeItem("access_token");
       localStorage.removeItem("refresh_token");
+      clearCompany();
       router.push("/login");
     }
   }
@@ -143,7 +155,7 @@ export default function SettingsPage() {
     ["Work email", me?.email ?? (loading ? "Loading..." : "Unavailable")],
     ["Department", me?.roles[0]?.name ?? (loading ? "Loading..." : "Finance Operations")],
     ["Reporting line", "Head of Accounting"],
-    ["Default workspace", "Your Company"],
+    ["Company", me?.company?.name ?? (loading ? "Loading..." : "Choose a company below")],
     ["Timezone", "GMT+8 Singapore"],
   ] as const;
 
@@ -157,6 +169,32 @@ export default function SettingsPage() {
   return (
     <main className="min-h-screen bg-[radial-gradient(circle_at_top_left,_rgba(14,165,233,0.18),_transparent_32%),radial-gradient(circle_at_top_right,_rgba(245,158,11,0.16),_transparent_26%),linear-gradient(180deg,_var(--surface)_0%,_var(--background)_52%)] px-6 py-8 text-[var(--foreground)] sm:px-10 lg:px-14">
       <div className="mx-auto flex max-w-7xl flex-col gap-8">
+        {me && me.companies.length === 0 && (
+          <p className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+            {me.is_group_admin
+              ? "You are not a member of any active company. Add yourself to one (acct company add-member CODE --email <you> --role superadmin), or reactivate it (acct company update CODE --active)."
+              : "You do not belong to any active company, so there is nothing to show. Your company may have been deactivated; ask a group administrator."}
+          </p>
+        )}
+        {me && me.companies.length > 1 && (
+          <label className="flex items-center gap-3 text-sm">
+            <span className="font-medium">
+              {me.company ? "Company" : "Choose the company to work in"}
+            </span>
+            <select
+              className="rounded-lg border px-3 py-2"
+              value={me.company?.code ?? ""}
+              onChange={(e) => switchCompany(e.target.value)}
+            >
+              {!me.company && <option value="">Choose a company</option>}
+              {me.companies.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.name} ({c.code})
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <section className="overflow-hidden rounded-[2rem] border border-white/60 bg-[linear-gradient(135deg,_rgba(15,23,42,0.96),_rgba(17,24,39,0.92))] shadow-[0_32px_80px_rgba(15,23,42,0.18)] ring-1 ring-black/5">
           <div className="grid gap-8 px-7 py-8 text-white sm:px-10 lg:grid-cols-[1.35fr_0.9fr] lg:px-12 lg:py-12">
             <div className="space-y-6">

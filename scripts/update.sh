@@ -18,6 +18,14 @@ source .venv/bin/activate
 pip install -e "." -q
 cd ..
 
+# Stop the server first: a running one holds locks the migration needs, and old code
+# cannot write to the migrated schema.
+PLIST_PATH="$HOME/Library/LaunchAgents/com.backoffice.server.plist"
+if [ -f "$PLIST_PATH" ]; then
+    launchctl unload "$PLIST_PATH" 2>/dev/null || true
+    trap 'echo ""; echo "!!! Update failed: the service is STOPPED. A failed migration is rolled back (the database is unchanged)."; echo "!!! Fix the error above, then rerun scripts/update.sh."' ERR
+fi
+
 # Run migrations
 echo "[3/4] Running migrations..."
 cd backend
@@ -31,9 +39,7 @@ cd ..
 
 # Restart service
 echo "[4/4] Restarting service..."
-PLIST_PATH="$HOME/Library/LaunchAgents/com.backoffice.server.plist"
 if [ -f "$PLIST_PATH" ]; then
-    launchctl unload "$PLIST_PATH" 2>/dev/null || true
     launchctl load "$PLIST_PATH"
     echo "Service restarted."
 else

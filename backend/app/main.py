@@ -17,7 +17,7 @@ def _get_client_ip(request) -> str:
 
 
 limiter = Limiter(key_func=_get_client_ip)
-from app.api import auth, automation, bank_reconciliation, changelog, clients, expenses, exports, files, invoices, loans, payments, payroll, setup, tasks, users
+from app.api import auth, automation, bank_reconciliation, changelog, clients, companies, expenses, exports, files, invoices, loans, payments, payroll, setup, tasks, users
 from app.api import settings as settings_router
 from app.api import accounts, transactions, recurring_commitments
 from app.api import payment_methods
@@ -53,11 +53,43 @@ async def _seed_currencies(session):
     await session.flush()
 
 
+async def _seed_company_tasks() -> None:
+    """Compliance task templates, per company (each in its own company context)."""
+    from app.services.company import list_companies
+    from app.tenancy import set_company_context
+
+    async with AsyncSessionLocal() as session:
+        companies = await list_companies(session)
+    for company in companies:
+        async with AsyncSessionLocal() as session:
+            await set_company_context(session, company.id)
+            await seed_compliance_tasks(session)
+            await session.commit()
+
+
+async def _check_isolation() -> None:
+    """Refuse to start if a company table lost its row level security (e.g. after a restore)."""
+    from app.database import Base
+    from app.tenancy import missing_isolation, tenant_table_names
+
+    from app.database import engine
+
+    async with engine.connect() as conn:  # not a session: that would SET ROLE first
+        missing = await missing_isolation(conn, tenant_table_names(Base.metadata))
+    if missing:
+        raise RuntimeError(
+            "Company isolation is missing for: " + ", ".join(missing[:8])
+            + ("..." if len(missing) > 8 else "")
+            + ". Run `alembic -x resecure=1 upgrade head` (see docs/multi-company.md#restoring-a-backup)."
+        )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Startup: seed currencies; seed permissions/roles only if users exist (post-onboarding)
     from sqlalchemy import select, func
     from app.models.user import User
+    await _check_isolation()
     async with AsyncSessionLocal() as session:
         try:
             await _seed_currencies(session)
@@ -66,11 +98,11 @@ async def lifespan(app: FastAPI):
             if user_count and user_count > 0:
                 permissions_map = await seed_permissions(session)
                 await seed_roles(session, permissions_map)
-                await seed_compliance_tasks(session)
             await session.commit()
         except Exception:
             await session.rollback()
             raise
+    await _seed_company_tasks()
 
     if settings.ENABLE_SYNC_SCHEDULER:
         from app.scheduler import start_scheduler
@@ -102,7 +134,7 @@ app.add_middleware(
     allow_origins=settings.cors_origins_list,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_headers=["Authorization", "Content-Type", "X-Company"],
 )
 
 
@@ -132,6 +164,7 @@ async def security_headers(request: Request, call_next):
 app.include_router(setup.router, prefix="/api/setup", tags=["setup"])
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 app.include_router(users.router, prefix="/api/users", tags=["users"])
+app.include_router(companies.router, prefix="/api/companies", tags=["companies"])
 app.include_router(clients.router, prefix="/api/clients", tags=["clients"])
 app.include_router(invoices.router, prefix="/api/invoices", tags=["invoices"])
 app.include_router(payroll.router, prefix="/api/payroll", tags=["payroll"])

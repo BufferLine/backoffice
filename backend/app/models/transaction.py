@@ -7,9 +7,10 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 
 from app.database import Base
+from app.models.mixins import CompanyScoped
 
 
-class Transaction(Base):
+class Transaction(CompanyScoped, Base):
     __tablename__ = "transactions"
     __table_args__ = (
         Index(

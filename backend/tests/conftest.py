@@ -11,6 +11,7 @@ Set TEST_DATABASE_URL to point at a different database (default below).
 """
 
 import os
+import uuid
 
 import pytest
 import pytest_asyncio
@@ -21,10 +22,15 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from app.config import settings
 from app.database import Base, get_db
 from app.main import app
-from app.models.company import CompanySettings
+from app.models.company import Company, CompanySettings
 from app.models.currency import Currency
 from app.services.auth import create_superadmin, seed_permissions, seed_roles
 from app.services.file_storage import ALLOWED_MIME_TYPES, FileStorageService, get_file_storage
+from app.tenancy import GLOBAL_TABLES, apply_tenant_security, tenant_table_names
+
+# The company every test acts for unless it says otherwise (code "test").
+TEST_COMPANY_ID = uuid.UUID("00000000-0000-4000-8000-000000000001")
+TEST_COMPANY_CODE = "test"
 
 TEST_DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL",
@@ -86,9 +92,27 @@ class _AutoRefreshSession(AsyncSession):
                 pass  # object may have been deleted or detached
 
 
-TestSessionLocal = async_sessionmaker(
+# Request sessions: no company until the API's dependencies choose one, as in production.
+ApiSessionLocal = async_sessionmaker(
     bind=test_engine,
     class_=_AutoRefreshSession,
+    expire_on_commit=False,
+    autocommit=False,
+    autoflush=False,
+)
+
+
+class _TestCompanySession(_AutoRefreshSession):
+    """Direct DB access from tests: acts for the test company by default."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.info["company_id"] = TEST_COMPANY_ID
+
+
+TestSessionLocal = async_sessionmaker(
+    bind=test_engine,
+    class_=_TestCompanySession,
     expire_on_commit=False,
     autocommit=False,
     autoflush=False,
@@ -98,10 +122,15 @@ TestSessionLocal = async_sessionmaker(
 @pytest_asyncio.fixture(scope="session", autouse=True, loop_scope="session")
 async def setup_database():
     """Drop and recreate all tables once per test session, then seed base data."""
+    # Other tests add companies; the server's integration credentials stay with this one.
+    settings.INTEGRATIONS_COMPANY = TEST_COMPANY_CODE
     async with test_engine.begin() as conn:
         await conn.execute(text("DROP SCHEMA public CASCADE"))
         await conn.execute(text("CREATE SCHEMA public"))
         await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(
+            lambda c: apply_tenant_security(c, tenant_table_names(Base.metadata), GLOBAL_TABLES)
+        )
 
     # Seed base data in a fresh session (no lifespan conflicts)
     async with TestSessionLocal() as session:
@@ -123,7 +152,9 @@ async def setup_database():
 
         permissions_map = await seed_permissions(session)
         await seed_roles(session, permissions_map)
-        await create_superadmin(session, "admin@test.com", "testpass123")
+        session.add(Company(id=TEST_COMPANY_ID, code=TEST_COMPANY_CODE, name="Test Co", is_active=True))
+        await session.flush()
+        await create_superadmin(session, "admin@test.com", "testpass123", TEST_COMPANY_ID)
 
         result = await session.execute(select(CompanySettings).limit(1))
         if result.scalar_one_or_none() is None:
@@ -156,7 +187,7 @@ async def client(setup_database) -> AsyncClient:
     """
 
     async def override_get_db():
-        async with TestSessionLocal() as session:
+        async with ApiSessionLocal() as session:
             try:
                 yield session
                 await session.commit()

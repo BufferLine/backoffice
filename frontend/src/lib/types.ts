@@ -264,6 +264,15 @@ export interface AuthTokens {
   token_type: string;
 }
 
+export interface CompanyBrief {
+  id: string;
+  code: string;
+  name: string;
+}
+
 export interface Me extends User {
-  permissions: string[];
+  permissions: string[]; // in `company`
+  is_group_admin: boolean;
+  company: CompanyBrief | null; // the company requests act for
+  companies: (CompanyBrief & { roles: string[] })[];
 }

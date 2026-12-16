@@ -491,7 +491,7 @@ async def test_accountant_cannot_set_wallets_or_skip_verification(client: AsyncC
 
     perms = next(p for name, _, p in _DEFAULT_ROLES if name == "accountant")
     assert "payment:manage_wallets" not in perms and "payment:skip_verification" not in perms
-    acct = {"Authorization": f"Bearer {create_access_token(uuid.UUID(user_id), perms)}"}
+    acct = {"Authorization": f"Bearer {create_access_token(uuid.UUID(user_id))}"}
 
     resp = await client.patch(f"/api/accounts/{ids['usdc']}", json={"wallet_address": PAYER}, headers=acct)
     assert resp.status_code == 403, resp.text

@@ -1,12 +1,13 @@
 import uuid
 from datetime import date, datetime
 
-from sqlalchemy import Boolean, Column, Date, ForeignKey, Integer, Numeric, String, Table, Text, UniqueConstraint
+from sqlalchemy import Boolean, Column, Date, ForeignKey, Integer, Numeric, String, Table, Text, UniqueConstraint, text
 from sqlalchemy.dialects.postgresql import JSONB, TIMESTAMP, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 
 from app.database import Base
+from app.models.mixins import CURRENT_COMPANY_SQL, CompanyScoped
 
 
 invoice_payment_methods = Table(
@@ -15,10 +16,15 @@ invoice_payment_methods = Table(
     Column("invoice_id", UUID(as_uuid=True), ForeignKey("invoices.id", ondelete="CASCADE"), primary_key=True),
     Column("payment_method_id", UUID(as_uuid=True), ForeignKey("payment_methods.id", ondelete="CASCADE"), primary_key=True),
     Column("sort_order", Integer, default=0),
+    # Set from the session's company (see app.models.mixins); row level security checks it.
+    Column(
+        "company_id", UUID(as_uuid=True), ForeignKey("companies.id", ondelete="RESTRICT"),
+        nullable=False, index=True, server_default=text(CURRENT_COMPANY_SQL),
+    ),
 )
 
 
-class RecurringInvoiceRule(Base):
+class RecurringInvoiceRule(CompanyScoped, Base):
     __tablename__ = "recurring_invoice_rules"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -45,11 +51,11 @@ class RecurringInvoiceRule(Base):
     last_issued_invoice = relationship("Invoice", foreign_keys=[last_issued_invoice_id])
 
 
-class Invoice(Base):
+class Invoice(CompanyScoped, Base):
     __tablename__ = "invoices"
     __table_args__ = (
-        UniqueConstraint("invoice_number", name="uq_invoices_invoice_number"),
-        UniqueConstraint("idempotency_key", name="uq_invoices_idempotency_key"),
+        UniqueConstraint("company_id", "invoice_number", name="uq_invoices_invoice_number"),
+        UniqueConstraint("company_id", "idempotency_key", name="uq_invoices_idempotency_key"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -112,7 +118,7 @@ class Invoice(Base):
         return [pm.id for pm in (self.payment_methods or [])]
 
 
-class InvoiceLineItem(Base):
+class InvoiceLineItem(CompanyScoped, Base):
     __tablename__ = "invoice_line_items"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

@@ -802,6 +802,56 @@ else
 fi
 
 # -------------------------------------------------------------------------
+# Companies (last: after this the admin belongs to two)
+# -------------------------------------------------------------------------
+echo ""
+echo "[Companies]"
+
+FIRST=$(acct company current 2>/dev/null | extract_field code)
+if [ -n "$FIRST" ]; then
+  pass "acct company current (single company, nothing chosen)"
+else
+  fail "acct company current" "no company code"
+fi
+
+SECOND="cli-second-$RANDOM"
+OUTPUT=$(acct_run company create --code "$SECOND" --name "Second Entity")
+if echo "$OUTPUT" | grep -q "created"; then
+  pass "acct company create"
+else
+  fail "acct company create" "$OUTPUT"
+fi
+
+OUTPUT=$(acct_run client list)
+if echo "$OUTPUT" | grep -q "several companies"; then
+  pass "Two companies: a command without --company is refused"
+else
+  fail "Two companies: a command without --company is refused" "$OUTPUT"
+fi
+
+OUTPUT=$(acct_run --company "$SECOND" client create --name "Second's Client" --email "second@example.com")
+if echo "$OUTPUT" | grep -q "\[company: $SECOND\]"; then
+  pass "acct --company names the company of a change"
+else
+  fail "acct --company names the company of a change" "$OUTPUT"
+fi
+
+OUTPUT=$(acct_run --company "$FIRST" client list)
+if ! echo "$OUTPUT" | grep -q "Second's Client"; then
+  pass "Second company's client is not visible in the first"
+else
+  fail "Second company's client is not visible in the first" "$OUTPUT"
+fi
+
+acct_run company use "$SECOND" >/dev/null
+OUTPUT=$(acct company current 2>/dev/null | extract_field code)
+if [ "$OUTPUT" = "$SECOND" ]; then
+  pass "acct company use sets the default"
+else
+  fail "acct company use sets the default" "$OUTPUT"
+fi
+
+# -------------------------------------------------------------------------
 # Summary
 # -------------------------------------------------------------------------
 echo ""

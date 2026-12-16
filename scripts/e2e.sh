@@ -425,6 +425,32 @@ else
 fi
 
 # -------------------------------------------------------------------------
+# Step: Several companies (last: after this the admin belongs to two)
+# -------------------------------------------------------------------------
+echo ""
+echo "[Companies]"
+
+check "Single company acts implicitly" "api '$API_URL/api/companies/current'" '"code"'
+SECOND="e2e-second-$RANDOM"
+CO2=$(api -X POST "$API_URL/api/companies" -d "{\"code\":\"$SECOND\",\"name\":\"Second Entity Pte Ltd\"}")
+check "Create a second company" "echo '$CO2'" "\"code\":\"$SECOND\""
+
+NO_CHOICE=$(curl -s -o /dev/null -w "%{http_code}" "$API_URL/api/clients" -H "Authorization: Bearer $ACCESS_TOKEN")
+if [ "$NO_CHOICE" = "400" ]; then
+  pass "Two companies: a request must name one"
+else
+  fail "Two companies: a request must name one" "expected 400, got $NO_CHOICE"
+fi
+
+CO2_CLIENTS=$(api "$API_URL/api/clients" -H "X-Company: $SECOND")
+if [ -n "$CLIENT_ID" ] && ! echo "$CO2_CLIENTS" | grep -q "$CLIENT_ID"; then
+  pass "First company's client is not visible in the second"
+else
+  fail "First company's client is not visible in the second" "$CO2_CLIENTS"
+fi
+check "Second company has its own settings" "api '$API_URL/api/settings/company' -H 'X-Company: $SECOND'" 'Second Entity Pte Ltd'
+
+# -------------------------------------------------------------------------
 # Summary
 # -------------------------------------------------------------------------
 echo ""

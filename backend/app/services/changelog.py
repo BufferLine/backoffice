@@ -149,8 +149,12 @@ async def get_changes_for_period(
     start_date: date,
     end_date: date,
     entity_type: Optional[str] = None,
+    entity_types: Optional[set[str]] = None,
 ) -> list[ChangeLog]:
-    """Get all changes within a date range, for export packs."""
+    """Get all changes within a date range, for export packs.
+
+    ``entity_types`` limits the result to those types (the ones the caller may read).
+    """
     from sqlalchemy import cast, Date as SqlDate
     query = (
         select(ChangeLog)
@@ -162,5 +166,7 @@ async def get_changes_for_period(
     )
     if entity_type:
         query = query.where(ChangeLog.entity_type == entity_type)
+    if entity_types is not None:
+        query = query.where(ChangeLog.entity_type.in_(sorted(entity_types)))
     result = await db.execute(query)
     return list(result.scalars().all())

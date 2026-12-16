@@ -7,15 +7,17 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 
 from app.database import Base
+from app.models.mixins import CompanyScoped
 
 
-class Payment(Base):
+class Payment(CompanyScoped, Base):
     __tablename__ = "payments"
     __table_args__ = (
-        UniqueConstraint("idempotency_key", name="uq_payments_idempotency_key"),
+        UniqueConstraint("company_id", "idempotency_key", name="uq_payments_idempotency_key"),
         # Partial unique index: tx_hash UNIQUE WHERE tx_hash IS NOT NULL
         Index(
             "uq_payments_tx_hash_not_null",
+            "company_id",
             "tx_hash",
             unique=True,
             postgresql_where="tx_hash IS NOT NULL",
@@ -23,12 +25,14 @@ class Payment(Base):
         # Case-insensitive uniqueness: 0xABC... and 0xabc... are the same EVM transaction.
         Index(
             "uq_payments_tx_hash_lower",
+            "company_id",
             text("lower(tx_hash)"),
             unique=True,
             postgresql_where=text("tx_hash IS NOT NULL"),
         ),
         Index(
             "uq_payments_reference_number_not_null",
+            "company_id",
             "reference_number",
             unique=True,
             postgresql_where=text("reference_number IS NOT NULL"),

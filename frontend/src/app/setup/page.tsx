@@ -4,6 +4,7 @@ import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
 import type { AuthTokens } from "@/lib/types";
+import { startCompanySession } from "@/lib/company";
 
 export default function SetupPage() {
   return (
@@ -50,6 +51,11 @@ function SetupForm() {
       localStorage.setItem("access_token", data.access_token);
       if (data.refresh_token) {
         localStorage.setItem("refresh_token", data.refresh_token);
+      }
+      try {
+        startCompanySession((await api.get<{ id: string }>("/api/auth/me")).id);
+      } catch {
+        // The account exists and we are signed in; the company choice can wait.
       }
       router.push("/");
     } catch (err) {

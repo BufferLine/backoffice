@@ -67,8 +67,11 @@ feedback is turned off.
 Initialize the backoffice system and get the admin setup URL.
 
 ```bash
-acct init [--api-url URL] [--admin-email EMAIL] [--admin-password PASSWORD] [--admin-name NAME]
+acct init [--api-url URL] [--company-name NAME] [--company-code CODE] [--admin-email EMAIL] [--admin-password PASSWORD] [--admin-name NAME]
 ```
+
+`--company-code` sets the short code of the first company (used with `--company` once there
+are several; default: derived from the name, changeable later with `acct company update`).
 
 Prompts for company name, jurisdiction, and UEN. Prints a one-time browser URL to create the admin account.
 
@@ -114,6 +117,38 @@ acct profiles                          # list profiles and their servers (* = ac
 Named profiles are stored in `~/.acct/profiles/<name>.json`. Logging a profile in to a
 different server than the one it already uses is refused; use another profile, or pass
 `--replace` to repoint it. `acct whoami` prints the active profile and server on stderr.
+
+### Companies (`--company`, `ACCT_COMPANY`)
+
+When you belong to one company, there is nothing to choose. With several, name the
+company on each command or set a default per profile:
+
+```bash
+acct company list                   # your companies and roles (* = chosen)
+acct --company co3 invoice list     # or: export ACCT_COMPANY=co3
+acct company use co3                # default for this profile; --clear to forget
+acct company current
+```
+
+`--company` goes right after `acct`, before the command. Changes print `[company: CODE]` on
+stderr when a company was chosen. Group administrators also run
+`acct company create|update|add-member` (`add-member --existing` adds an account that exists,
+`--reset-password` gives it a new password first, and without `--role` only resets a member's
+password; `add-member --name "..." [--password ...]` creates a
+new user). Company admins manage their own company's people with
+`acct user list|roles|invite|grant|revoke`. `acct auth change-password` changes your own
+password and signs out your other sessions and API tokens. See [multi-company.md](multi-company.md).
+
+### API tokens (`acct auth create-token|list-tokens|revoke-token`)
+
+Tokens for agents and scripts. Each carries a company filter: the companies it may act for.
+
+```bash
+acct auth create-token --name co1-agent --company co1   # repeat --company for several
+acct login --token <token> --api-url https://backoffice.example.com
+```
+
+With one company, `--company` can be left out. See [multi-company.md](multi-company.md#api-tokens).
 
 ### `acct whoami`
 

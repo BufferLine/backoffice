@@ -162,7 +162,8 @@ async def test_feedback_send_permission_is_required(client: AsyncClient, auth_he
         headers=auth_headers,
     )
     assert resp.status_code == 201, resp.text
-    headers = {"Authorization": f"Bearer {create_access_token(uuid.UUID(resp.json()['id']), ['invoice:read'])}"}
+    # No role, so no feedback:send (every default role has it): tokens carry identity only.
+    headers = {"Authorization": f"Bearer {create_access_token(uuid.UUID(resp.json()['id']))}"}
     assert (await client.post("/api/feedback", json={"text": "hi"}, headers=headers)).status_code == 403
     assert (await client.get("/api/feedback/destination", headers=headers)).status_code == 403
     assert (await client.post("/api/feedback", json={"text": "hi"})).status_code == 401

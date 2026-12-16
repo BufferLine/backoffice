@@ -2,7 +2,9 @@ import os
 
 import httpx
 import typer
-from acct.config import get_api_url, get_refresh_token, get_token, update_token
+from acct.config import company_choice, current_company, get_api_url, get_refresh_token, get_token, update_token
+
+_announced = False
 
 
 def get_client() -> httpx.Client:
@@ -10,7 +12,23 @@ def get_client() -> httpx.Client:
     headers = {}
     if token:
         headers["Authorization"] = f"Bearer {token}"
+    company = current_company()
+    if company:
+        headers["X-Company"] = company
     return httpx.Client(base_url=get_api_url(), headers=headers, timeout=30.0)
+
+
+# Calls about your account or the group itself, not one company's books.
+_NOT_COMPANY_DATA = ("/api/auth/", "/api/companies", "/api/setup/")
+
+
+def _announce_company(method: str, path: str) -> None:
+    """Say which company a change goes to, when one was chosen (several companies)."""
+    global _announced
+    company = current_company()
+    if company and method != "get" and not _announced and not path.startswith(_NOT_COMPANY_DATA):
+        typer.echo(f"[company: {company}]", err=True)
+        _announced = True
 
 
 def _try_refresh() -> bool:
@@ -32,6 +50,7 @@ def _try_refresh() -> bool:
 
 def _request(method: str, path: str, **kwargs) -> httpx.Response:
     """Make a request, auto-refreshing the token on 401."""
+    _announce_company(method, path)
     with get_client() as client:
         resp = getattr(client, method)(path, **kwargs)
     if resp.status_code == 401 and _try_refresh():
@@ -146,4 +165,19 @@ def _handle_error(resp: httpx.Response) -> None:
         except Exception:
             detail = resp.text
         typer.echo(f"Error {resp.status_code}: {detail}", err=True)
+        hint = _company_hint(resp.status_code, str(detail))
+        if hint:
+            typer.echo(hint, err=True)
         raise typer.Exit(1)
+
+
+def _company_hint(status: int, detail: str) -> str | None:
+    """Explain company-selection errors in terms of what this CLI sent."""
+    code, source = company_choice()
+    if status == 403 and code and detail.startswith("No access to company"):
+        fix = {
+            "--company": "pass another --company",
+            "ACCT_COMPANY": "unset ACCT_COMPANY or change it",
+        }.get(source, "run 'acct company use --clear' or 'acct company use CODE'")
+        return f"'{code}' came from {source}. See your companies with 'acct company list'; to fix, {fix}."
+    return None

@@ -8,6 +8,7 @@ from acct.commands import payment_method
 from acct.commands import integration, loan
 from acct.commands import journal, report, fx, ledger
 from acct.commands import feedback
+from acct.commands import company, user
 from acct.api_client import api_post
 from acct import config
 from acct.config import save_credentials
@@ -26,9 +27,16 @@ def _select_profile(
         None, "--profile", "-p", envvar="ACCT_PROFILE",
         help="Credentials profile, e.g. 'local' for a dev server. Default: the 'default' profile.",
     ),
+    company_code: Optional[str] = typer.Option(
+        None, "--company",
+        help="Company (legal entity) code to act for. Only needed when you belong to several; "
+             "default: ACCT_COMPANY, else the profile's 'acct company use' choice.",
+    ),
 ) -> None:
     try:
         config.set_profile(profile)
+        config.set_company(company_code)
+        config.company_choice()  # an invalid ACCT_COMPANY or saved default: a clean error now
     except config.ProfileError as e:
         print_error(str(e))
         raise typer.Exit(2)
@@ -66,6 +74,8 @@ app.add_typer(report.app, name="report")
 app.add_typer(fx.app, name="fx")
 app.add_typer(ledger.app, name="ledger")
 app.add_typer(feedback.app, name="feedback")
+app.add_typer(company.app, name="company")
+app.add_typer(user.app, name="user")
 
 
 AGENT_GUIDE = """
@@ -73,6 +83,30 @@ AGENT_GUIDE = """
 
 You are operating a Singapore-based backoffice system for invoicing, payroll,
 expenses, payments, and double-entry bookkeeping.
+
+## Companies (legal entities)
+
+One system can hold several companies of a group; every record belongs to one of them.
+
+  acct company list                            # Companies you belong to, and your roles
+  acct company current                         # The company commands act for right now
+
+- If you belong to ONE company, nothing to choose: every command acts for it.
+- If you belong to SEVERAL, each command must say which one: pass --company CODE
+  right after acct, before the command (acct --company co3 invoice list), or set a
+  default with acct company use CODE.
+- An API token reaches only the companies in its filter (acct company list shows them). With
+  one, nothing to choose; with several, choose as above. Tokens cannot manage the group,
+  users of other companies or tokens: that needs acct login with a password.
+  Changes print "[company: CODE]" on stderr: check it before you go on.
+- Never copy UUIDs (accounts, clients...) from one company into another: they are
+  different books. Keep your notes per company.
+- Group administrators add companies at runtime: acct company create --code co9 --name "..."
+  The creator joins it, so from then on their password login needs --company. API tokens
+  keep working: each has a company filter (acct auth create-token --company CODE).
+- An error "No access to company 'X'" means you (or your token) cannot act for X: the
+  code is stale, mistyped, outside your token's filter, or you are not a member. The
+  message says where the code came from (--company, ACCT_COMPANY or 'acct company use').
 
 ## How this system works
 
@@ -139,6 +173,8 @@ Over time you should need to ask less and less.
   Expenses:     acct expense create|list|confirm|reimburse
   Payments:     acct payment record|receive-crypto|list|link
   Ledger:       acct ledger show|set
+  Companies:    acct company list|current|use|create|update|add-member
+  People:       acct user list|roles|invite|grant|revoke; acct auth change-password
   FX:           acct fx record|list|show
   Accounts:     acct account create|list|balance
   Feedback:     acct feedback send|status
@@ -161,6 +197,9 @@ tell them with acct feedback send:
 
   acct feedback send "What happened, what you expected" \\
     --category bug|idea|question --command "acct ..." --error-file err.txt --dry-run
+
+(With several companies, add --company CODE as for any command: it records which company's
+audit log keeps the copy of what was sent. The feedback itself carries no company data.)
 
 Rules:
 - Feedback leaves this company and goes to BufferLine, a third party. Write it
@@ -186,6 +225,9 @@ def guide() -> None:
 @app.command()
 def init(
     company_name: str = typer.Option(None, "--company-name", help="Company legal name"),
+    company_code: Optional[str] = typer.Option(
+        None, "--company-code", help="Short company code for --company, e.g. co1 (default: from the name)"
+    ),
     jurisdiction: str = typer.Option(None, "--jurisdiction", help="Jurisdiction code (SG, KR, etc.)"),
     uen: str = typer.Option(None, "--uen", help="Company UEN (optional)"),
     admin_email: str = typer.Option(None, "--admin-email", help="Admin email (skips browser setup)"),
@@ -210,6 +252,7 @@ def init(
             "company_name": company_name,
             "jurisdiction": jurisdiction,
             "uen": uen or None,
+            **({"company_code": company_code} if company_code else {}),
         },
     )
     setup_url = resp["setup_url"]
@@ -234,12 +277,13 @@ def init(
         )
         # Auto-login with the returned token
         access_token = complete_resp.get("access_token", "")
-        save_credentials(access_token, api_url)
+        save_credentials(access_token, api_url, refresh_token=complete_resp.get("refresh_token"))
         print_success(f"Admin account created and logged in as {admin_email}")
     else:
         typer.echo(f"\nOpen this link in your browser to create your admin account:\n")
         typer.echo(f"  {setup_url}\n")
         typer.echo("This link expires in 1 hour and can only be used once.")
+        typer.echo(f"Then log in here: acct login --email <your email> --api-url {api_url}")
 
 
 @app.command()

@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 import re
 from pathlib import Path
 from typing import Optional
@@ -13,7 +14,10 @@ DEFAULT_API_URL = "http://localhost:8000"
 DEFAULT_PROFILE = "default"
 
 _PROFILE_NAME = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+_COMPANY_CODE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 _active_profile: Optional[str] = None
+_active_company: Optional[str] = None
+_warned_saved_company = False
 
 
 class ProfileError(ValueError):
@@ -30,6 +34,65 @@ def set_profile(name: Optional[str]) -> None:
     """Select the profile for this process (from `acct --profile`). None falls back to ACCT_PROFILE."""
     global _active_profile
     _active_profile = _validate(name) if name else None
+
+
+def set_company(code: Optional[str]) -> None:
+    """Select the company for this process (from `acct --company`). None falls back to
+    ACCT_COMPANY, then to the profile's default (`acct company use`)."""
+    global _active_company
+    _active_company = _validate_company(code) if code else None
+
+
+def _validate_company(code: str) -> str:
+    code = code.strip().lower()
+    if not _COMPANY_CODE.match(code):
+        raise ProfileError(f"Invalid company code {code!r}: use 1-32 lowercase letters, digits or '-'")
+    return code
+
+
+def current_company() -> Optional[str]:
+    """The company requests act for, or None to let the server pick your only company."""
+    return company_choice()[0]
+
+
+def company_choice() -> tuple[Optional[str], Optional[str]]:
+    """(company code, where the choice came from), or (None, None) when nothing is chosen."""
+    saved_source = f"profile '{current_profile()}' default (acct company use)"
+    for name, source in (
+        (_active_company, "--company"),
+        (os.environ.get("ACCT_COMPANY"), "ACCT_COMPANY"),
+        (_load_credentials().get("company"), saved_source),
+    ):
+        if not name:
+            continue
+        try:
+            return _validate_company(name), source
+        except ProfileError as e:
+            if source != saved_source:
+                raise ProfileError(f"{e} (from {source})") from None
+            # A broken saved default must not block every command, including the one that
+            # clears it: ignore it, and say how to fix it.
+            global _warned_saved_company
+            if not _warned_saved_company:
+                _warned_saved_company = True
+                print(f"Warning: ignoring {source}: {e}. Clear it with: acct company use --clear",
+                      file=sys.stderr)
+    return None, None
+
+
+def saved_default_company() -> Optional[str]:
+    """This profile's 'acct company use' choice, whatever --company or ACCT_COMPANY say."""
+    return _load_credentials().get("company")
+
+
+def save_default_company(code: Optional[str]) -> None:
+    """Remember (or with None, forget) the company this profile acts for."""
+    creds = _load_credentials()
+    if code:
+        creds["company"] = _validate_company(code)
+    else:
+        creds.pop("company", None)
+    _write(creds)
 
 
 def current_profile() -> str:
@@ -100,11 +163,19 @@ def get_refresh_token() -> Optional[str]:
 
 
 def save_credentials(token: str, api_url: str = DEFAULT_API_URL, refresh_token: Optional[str] = None) -> None:
-    path = credentials_file()
-    path.parent.mkdir(parents=True, exist_ok=True)
+    old = _load_credentials()
     data = {"token": token, "api_url": api_url}
     if refresh_token:
         data["refresh_token"] = refresh_token
+    # A chosen company stays chosen across logins to the same server.
+    if old.get("company") and (old.get("api_url") or "").rstrip("/") == api_url.rstrip("/"):
+        data["company"] = old["company"]
+    _write(data)
+
+
+def _write(data: dict) -> None:
+    path = credentials_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, indent=2))
     path.chmod(0o600)
 
@@ -113,9 +184,7 @@ def update_token(token: str) -> None:
     """Update only the access token, preserving other credentials."""
     creds = _load_credentials()
     creds["token"] = token
-    path = credentials_file()
-    path.write_text(json.dumps(creds, indent=2))
-    path.chmod(0o600)
+    _write(creds)
 
 
 def clear_credentials() -> None:

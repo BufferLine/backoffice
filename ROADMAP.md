@@ -26,6 +26,8 @@
 - [x] Docker Compose production (backend + frontend + nginx + cloudflared)
 - [x] Supabase DB + Cloudflare R2 storage support
 - [x] Comprehensive documentation (onboarding, CLI guide, server setup, architecture)
+- [x] Several companies in one system: per-company data with Postgres row level security, company-filtered API tokens ([docs/multi-company.md](docs/multi-company.md))
+  - Follow-ups: per-company integration credentials; configurable business time zone (#55)
 
 ---
 

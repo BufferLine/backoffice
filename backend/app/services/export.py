@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.export_formatters import get_formatter
-from app.models.company import CompanySettings
+from app.models.company import Company, CompanySettings
 from app.models.export import ExportPack
 from app.models.expense import Expense
 from app.models.file import File
@@ -20,6 +20,7 @@ from app.models.payment import Payment
 from app.models.payroll import PayrollRun
 from app.schemas.export import ExportValidationResult
 from app.services.audit import AuditService
+from app.tenancy import current_company_id
 from app.services.file_storage import FileStorageService
 
 
@@ -399,7 +400,10 @@ async def generate_month_end_pack(
         zip_bytes = zip_buffer.getvalue()
 
         # 9. Upload ZIP via FileStorageService, create File record
-        zip_filename = f"export-{month_str}-v{new_version}.zip"
+        # Named after the company, so packs of several companies do not overwrite each other.
+        company_id = current_company_id(db)
+        company = await db.get(Company, company_id) if company_id else None
+        zip_filename = f"export-{company.code + '-' if company else ''}{month_str}-v{new_version}.zip"
         storage_key, sha256, size = file_storage.upload(
             io.BytesIO(zip_bytes),
             original_filename=zip_filename,

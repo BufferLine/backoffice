@@ -7,9 +7,10 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.sql import func
 
 from app.database import Base
+from app.models.mixins import CompanyScoped
 
 
-class PaymentAllocation(Base):
+class PaymentAllocation(CompanyScoped, Base):
     """Links a payment to one or more documents (invoice, expense, loan, payroll).
 
     Enables partial payments, split payments, and loan repayment tracking.

@@ -34,8 +34,23 @@ class UserResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class CompanyBrief(BaseModel):
+    id: uuid.UUID
+    code: str
+    name: str
+
+    model_config = {"from_attributes": True}
+
+
+class MembershipBrief(CompanyBrief):
+    roles: list[str]
+
+
 class MeResponse(UserResponse):
-    permissions: list[str]  # "domain:action" strings
+    permissions: list[str]  # "domain:action" strings, in `company`
+    is_group_admin: bool = False
+    company: CompanyBrief | None = None  # the company this request acts for
+    companies: list[MembershipBrief] = []  # every company you belong to
 
 
 def _validate_password(v: str) -> str:
@@ -48,12 +63,17 @@ def _validate_password(v: str) -> str:
 class UserCreate(BaseModel):
     email: EmailStr
     name: str
-    password: str
+    # The new user's initial password (invite creates new users only; an existing email
+    # answers 409).
+    password: str | None = None
+    # Role in the current company; giving one needs admin:manage_roles. Required unless
+    # a group admin creates the account (then it belongs to no company yet).
+    role_id: uuid.UUID | None = None
 
     @field_validator("password")
     @classmethod
-    def check_password(cls, v: str) -> str:
-        return _validate_password(v)
+    def check_password(cls, v: str | None) -> str | None:
+        return None if v is None else _validate_password(v)
 
 
 class UserUpdate(BaseModel):
@@ -79,11 +99,15 @@ class RefreshRequest(BaseModel):
 class ApiTokenCreate(BaseModel):
     name: str
     expires_at: datetime | None = None
+    # Company filter: codes (or ids) of your companies this token may act for. Omitted:
+    # your only company (with several, name them).
+    companies: list[str] | None = None
 
 
 class ApiTokenResponse(BaseModel):
     id: uuid.UUID
     name: str
+    companies: list[str]  # the token's company filter (codes)
     last_used_at: datetime | None
     expires_at: datetime | None
     created_at: datetime
@@ -94,9 +118,20 @@ class ApiTokenResponse(BaseModel):
 class ApiTokenCreated(BaseModel):
     id: uuid.UUID
     name: str
+    companies: list[str]  # the token's company filter (codes)
     token: str
     created_at: datetime
 
 
 class RoleAssign(BaseModel):
     role_id: uuid.UUID
+
+
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: str
+
+    @field_validator("new_password")
+    @classmethod
+    def check_new_password(cls, v: str) -> str:
+        return _validate_password(v)
