@@ -11,7 +11,7 @@ import subprocess
 from functools import lru_cache
 from pathlib import Path
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 _REPO = Path(__file__).resolve().parents[2]  # backend/app/version.py -> the checkout
 
