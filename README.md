@@ -4,6 +4,9 @@ Backoffice operations system for small companies. Invoice, payroll, expense, pay
 
 Built for Singapore compliance (SDL, CPF, GST) with modular jurisdiction support.
 
+**Not a developer?** Work with an AI agent that runs `acct` for you: [Using Backoffice with an AI
+agent](docs/agents.md).
+
 ## Features
 
 - **Invoices** — draft, issue, PDF generation with stamp, PayNow QR, GST breakdown
@@ -32,8 +35,8 @@ pipx install "git+https://github.com/BufferLine/backoffice.git#subdirectory=cli"
 # 4. Initialize your company
 acct init --company-name "Your Company Pte Ltd" --jurisdiction SG
 
-# 5. Open the printed URL in browser to create your admin account, then login
-acct login --email you@company.com
+# 5. Open the printed URL in browser to create your admin account, then log in (in the browser)
+acct login --api-url http://localhost:8000
 ```
 
 ## Documentation
@@ -46,6 +49,7 @@ acct login --email you@company.com
 | [Database](docs/database.md) | Postgres options and `DATABASE_URL` for each |
 | [Storage](docs/storage.md) | R2, AWS S3 or MinIO |
 | [Onboarding](docs/onboarding.md) | First-time setup walkthrough |
+| [AI agents](docs/agents.md) | Setting up `acct` with an AI agent (for non-developers) |
 | [CLI Guide](docs/cli-guide.md) | Full command reference |
 | [Development](docs/development.md) | Local dev environment |
 | [Architecture](docs/architecture.md) | System design and data model |

@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     API_HOST: str = "0.0.0.0"
     API_PORT: int = 8000
     API_BASE_URL: str = "http://localhost:8000"
+    # Where people open the web app, for links the server hands out (setup, acct login). Default:
+    # API_BASE_URL (one origin behind nginx or a tunnel). Local development: http://localhost:3000.
+    WEB_BASE_URL: str | None = None
     CORS_ORIGINS: str = "http://localhost:3000"
 
     # File uploads
@@ -125,6 +128,10 @@ class Settings(BaseSettings):
     @property
     def feedback_configured(self) -> bool:
         return bool(self.FEEDBACK_UPSTREAM_URL)
+
+    @property
+    def web_base_url(self) -> str:
+        return (self.WEB_BASE_URL or self.API_BASE_URL).rstrip("/")
 
     @property
     def cors_origins_list(self) -> list[str]:

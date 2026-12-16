@@ -17,6 +17,7 @@ export DB_PASSWORD="${DB_PASSWORD:-devpassword123}"
 export MINIO_ACCESS_KEY="${MINIO_ACCESS_KEY:-minioadmin}"
 export MINIO_SECRET_KEY="${MINIO_SECRET_KEY:-miniodevpassword123}"
 export JWT_SECRET="${JWT_SECRET:-dev_jwt_secret_change_in_production_32chars}"
+export WEB_BASE_URL="${WEB_BASE_URL:-http://localhost:3000}"  # setup and acct login links open the Next.js dev server
 
 echo "=== Starting Backoffice Dev Server ==="
 

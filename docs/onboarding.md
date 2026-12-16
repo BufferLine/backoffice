@@ -5,9 +5,10 @@ First-time setup guide for Backoffice. Follow these steps after the server is ru
 ## Prerequisites
 
 - Server is running (see [Choosing a setup](self-hosting.md) and [Server Setup](server-setup.md) for production, or [Development](development.md) for local)
-- `acct` CLI installed: `pip install "git+https://github.com/BufferLine/backoffice.git#subdirectory=cli"`
+- `acct` CLI installed: `pipx install "git+https://github.com/BufferLine/backoffice.git@stable#subdirectory=cli"` ([CLI guide](cli-guide.md#installation))
 
-**Note for AI agents**: Run `acct guide` to get conversational help through the setup process.
+**Working with an AI agent?** Start with [AI agents](agents.md). Agents: run `acct guide` for
+conversational help through the setup process.
 
 ---
 
@@ -70,10 +71,11 @@ After completing the form, your admin account is created and the setup URL is co
 ## Step 3: Login via CLI
 
 ```bash
-acct login --email you@company.com --api-url https://your-domain.com
+acct login --api-url https://your-domain.com
 ```
 
-Enter your password when prompted. Your token is stored in `~/.acct/credentials.json`.
+It prints a link and a code: open the link, sign in, and approve the code (or use `--email` to
+type your password in the terminal). Your login is stored in `~/.acct/credentials.json`.
 
 Verify:
 

@@ -116,6 +116,7 @@ All server settings, from `backend/app/config.py`. Unset settings take the defau
 | `JWT_ACCESS_TOKEN_EXPIRE_MINUTES` | `60` | |
 | `JWT_REFRESH_TOKEN_EXPIRE_DAYS` | `7` | |
 | `API_BASE_URL` | `http://localhost:8000` | The address people open (the web app's origin); setup links are `API_BASE_URL/setup?token=...`. |
+| `WEB_BASE_URL` | `API_BASE_URL` | Only if the web app has another origin than `API_BASE_URL` (local development: `http://localhost:3000`). Setup and `acct login` links use it. |
 | `CORS_ORIGINS` | `http://localhost:3000` | Comma-separated origins allowed to call the API from a browser. With nginx, the same as `API_BASE_URL`. |
 | `API_HOST`, `API_PORT` | `0.0.0.0`, `8000` | Not used by the server: the address comes from the `uvicorn` command (`0.0.0.0:8000` in the Docker image, `127.0.0.1:8000` in the launchd agent). |
 | `ENABLE_SYNC_SCHEDULER` | `false` | Background syncs of bank and payment integrations ([Integrations](integrations.md)). |

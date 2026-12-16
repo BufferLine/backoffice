@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
@@ -175,6 +176,11 @@ export default function SettingsPage() {
               ? "You are not a member of any active company. Add yourself to one (acct company add-member CODE --email <you> --role superadmin), or reactivate it (acct company update CODE --active)."
               : "You do not belong to any active company, so there is nothing to show. Your company may have been deactivated; ask a group administrator."}
           </p>
+        )}
+        {me?.company && me.permissions.includes("admin:manage_users") && (
+          <Link href="/users" className="self-start rounded-lg border bg-white px-4 py-2 text-sm font-medium hover:bg-gray-50">
+            Manage users of {me.company.name} →
+          </Link>
         )}
         {me && me.companies.length > 1 && (
           <label className="flex items-center gap-3 text-sm">

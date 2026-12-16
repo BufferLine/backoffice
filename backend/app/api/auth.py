@@ -27,6 +27,7 @@ from app.schemas.user import (
     RoleResponse,
 )
 from app.services.auth import (
+    AMR_PASSWORD,
     authenticate_user,
     create_access_token,
     create_api_token,
@@ -114,8 +115,9 @@ async def refresh(
             detail="Session ended (password changed or reset); log in again",
         )
 
-    new_access_token = create_access_token(user_id, user.token_version)
-    new_refresh_token = create_refresh_token(user_id, user.token_version)
+    amr = payload.get("amr", AMR_PASSWORD)  # tokens from before amr: password logins
+    new_access_token = create_access_token(user_id, user.token_version, amr)
+    new_refresh_token = create_refresh_token(user_id, user.token_version, amr)
 
     return LoginResponse(
         access_token=new_access_token,

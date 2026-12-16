@@ -125,6 +125,12 @@ check "Has superadmin role" "echo '$ME'" "superadmin"
 check "Version, no sign-in"   "curl -s '$API_URL/api/version'" '"version":"'
 VERSION_JSON=$(api "$API_URL/api/version")
 check "Database migrated"     "echo '$VERSION_JSON'" '"pending":false'
+DEVICE=$(curl -s -X POST "$API_URL/api/auth/device" -H "Content-Type: application/json" -d '{"client_name":"e2e"}')
+DEVICE_CODE=$(echo "$DEVICE" | python3 -c "import sys,json; print(json.load(sys.stdin)['device_code'])" 2>/dev/null || true)
+USER_CODE=$(echo "$DEVICE" | python3 -c "import sys,json; print(json.load(sys.stdin)['user_code'])" 2>/dev/null || true)
+check "Browser login: pending" "curl -s -X POST '$API_URL/api/auth/device/token' -H 'Content-Type: application/json' -d '{\"device_code\":\"$DEVICE_CODE\"}'" '"status":"pending"'
+api -X POST "$API_URL/api/auth/device/$USER_CODE" -d '{"approve":true}' >/dev/null
+check "Browser login: approved" "curl -s -X POST '$API_URL/api/auth/device/token' -H 'Content-Type: application/json' -d '{\"device_code\":\"$DEVICE_CODE\"}'" '"access_token"'
 
 # -------------------------------------------------------------------------
 # Step 3: Client

@@ -1,10 +1,17 @@
 
+import socket
+import time
+import webbrowser
+from urllib.parse import urlparse
+
+import httpx
 import typer
 
 from acct.api_client import api_delete, api_get, api_post
 from acct import config
 from acct.config import clear_credentials, get_api_url, save_credentials
 from acct.formatters import print_json, print_success, print_table, print_error
+from acct.commands.feedback import HIDDEN_CHARS
 
 app = typer.Typer(help="Authentication commands")
 
@@ -37,15 +44,83 @@ def _company_hint() -> None:
             )
 
 
+def browser_login(api_url: str, open_browser: bool = True) -> dict:
+    """Sign in through the web: show a link and a code, wait until they are approved in a browser.
+
+    Returns the tokens. The CLI never sees a password, so an AI agent can run this and only pass
+    the link on. Exits with a message if the code is denied or expires.
+    """
+    base = api_url.rstrip("/")
+    client_name = f"acct on {socket.gethostname()}"[:100]
+    try:
+        resp = httpx.post(f"{base}/api/auth/device", json={"client_name": client_name}, timeout=30)
+    except httpx.HTTPError as e:
+        print_error(f"Could not reach {base}: {e}")
+        raise typer.Exit(1)
+    if resp.status_code in (404, 405):
+        print_error("This server has no browser login (it runs a release older than 0.3.0). "
+                    f"Log in with your password: acct login --email <your email> --api-url {api_url}")
+        raise typer.Exit(1)
+    if resp.status_code != 200:
+        print_error(f"Could not start the login: {resp.status_code} {resp.text[:200]}")
+        raise typer.Exit(1)
+    started = resp.json()
+    # From the server: no control characters on the terminal.
+    link = HIDDEN_CHARS.sub("", str(started["verification_uri_complete"]))
+    user_code = HIDDEN_CHARS.sub("", str(started["user_code"]))
+    typer.echo("To log in, open this link in a browser, sign in, and approve the code:\n")
+    typer.echo(f"  {link}\n")
+    typer.echo(f"  Code: {user_code}  (check that the page shows the same code)\n")
+    parsed = urlparse(link)
+    if parsed.scheme not in ("http", "https") or parsed.hostname != urlparse(base).hostname:
+        open_browser = False  # only a web page on the server's own host
+    if open_browser:
+        try:
+            webbrowser.open(link)
+        except Exception:
+            pass
+    minutes = max(1, started["expires_in"] // 60)
+    typer.echo(f"Waiting for approval (up to {minutes} minutes)...", err=True)
+
+    interval = started.get("interval", 5)
+    deadline = time.monotonic() + started["expires_in"] + interval
+    while time.monotonic() < deadline:
+        time.sleep(interval)
+        try:
+            poll = httpx.post(f"{base}/api/auth/device/token", json={"device_code": started["device_code"]}, timeout=30)
+        except httpx.HTTPError:
+            continue  # a blip: try again at the next interval
+        if poll.status_code == 200:
+            return poll.json()
+        if poll.status_code == 202:
+            continue
+        if poll.status_code == 429 or poll.status_code >= 500:
+            interval = min(interval + 5, 30)
+            continue
+        try:
+            detail = poll.json().get("detail", poll.text)
+        except ValueError:
+            detail = poll.text
+        print_error(str(detail))
+        raise typer.Exit(1)
+    print_error("The code expired before it was approved: run acct login again.")
+    raise typer.Exit(1)
+
+
 @app.command()
 def login(
-    email: str = typer.Option(None, help="Email address"),
+    email: str = typer.Option(None, help="Email address (then asks for the password, instead of the browser)"),
     password: str = typer.Option(None, help="Password", hide_input=True),
     token: str = typer.Option(None, help="API token (alternative to email/password)"),
     api_url: str = typer.Option("http://localhost:8000", help="API base URL"),
     replace: bool = typer.Option(False, "--replace", help="Point this profile at --api-url even if it is logged in elsewhere"),
+    open_browser: bool = typer.Option(True, "--browser/--no-browser",
+                                      help="Open the login link in a browser (it is always printed)"),
 ) -> None:
-    """Login with email/password or API token."""
+    """Log in. With no email or token: in the browser (a link and a code to approve, like gh)."""
+    if password and not email:
+        print_error("--password needs --email (or log in in the browser: acct login --api-url URL)")
+        raise typer.Exit(2)
     try:
         config.check_login_target(api_url, replace)
     except config.ProfileError as e:
@@ -66,10 +141,13 @@ def login(
         save_credentials(access_token, api_url, refresh_token=refresh_token)
         print_success(f"Logged in as {email}{where}")
         _company_hint()
+    elif not email:
+        tokens = browser_login(api_url, open_browser=open_browser)
+        save_credentials(tokens["access_token"], api_url, refresh_token=tokens.get("refresh_token"))
+        data = api_get("/api/auth/me")
+        print_success(f"Logged in as {data['email']} (in the browser){where}")
+        _company_hint()
     else:
-        # Interactive prompts
-        if not email:
-            email = typer.prompt("Email")
         if not password:
             password = typer.prompt("Password", hide_input=True)
         save_credentials("", api_url)

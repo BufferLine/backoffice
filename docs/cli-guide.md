@@ -5,11 +5,12 @@ Full reference for the `acct` command-line interface.
 ## Installation
 
 ```bash
-pipx install "git+https://github.com/BufferLine/backoffice.git@v0.2.0#subdirectory=cli"
+pipx install "git+https://github.com/BufferLine/backoffice.git@stable#subdirectory=cli"
 ```
 
-(Use the [latest release](https://github.com/BufferLine/backoffice/releases)'s tag, the one your server
-runs. `pip install` works too.) Verify:
+`stable` is the latest [release](https://github.com/BufferLine/backoffice/releases); for the one your
+server runs, use its tag instead (`@v0.2.0`), or `acct update --to v0.2.0` later. `pip install`
+works too. Verify:
 
 ```bash
 acct version
@@ -117,17 +118,20 @@ acct init \
 
 ### `acct login`
 
-Login and store credentials locally.
+Log in and store the login locally (`~/.acct/credentials.json`, the `default` profile).
 
 ```bash
-acct login [--email EMAIL] [--api-url URL]
+acct login --api-url https://backoffice.example.com             # in the browser (like gh auth login)
+acct login --api-url https://backoffice.example.com --no-browser   # print the link, don't open it
+acct login --email admin@example.com --api-url https://backoffice.example.com   # password prompt
+acct login --token <API token> --api-url https://backoffice.example.com
 ```
 
-```bash
-acct login --email admin@example.com --api-url https://backoffice.example.com
-```
-
-Prompts for password. Token is saved to `~/.acct/credentials.json` (the `default` profile).
+In the browser: it prints a link and a code. Open the link (on any device), sign in there, check
+that the page shows the same code, and approve; the command then finishes by itself. It waits up
+to 10 minutes. The terminal never sees your password, so an AI agent can run it for you
+([AI agents](agents.md)). Approve only a code you (or your agent) just asked for: the approved
+program can do everything you can. Servers older than 0.3.0 have no browser login: use `--email`.
 
 ### Profiles (`--profile`, `ACCT_PROFILE`)
 

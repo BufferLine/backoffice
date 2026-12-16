@@ -162,7 +162,7 @@ async def setup_init(
     await db.flush()
 
     from app.config import settings
-    setup_url = f"{settings.API_BASE_URL}/setup?token={raw_token}"
+    setup_url = f"{settings.web_base_url}/setup?token={raw_token}"
 
     return SetupInitResponse(
         setup_url=setup_url,

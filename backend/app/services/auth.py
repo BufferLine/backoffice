@@ -28,10 +28,17 @@ def verify_password(plain: str, hashed: str) -> bool:
 
 # --- JWT helpers ---
 
-def create_access_token(user_id: uuid.UUID, version: int = 0) -> str:
+# How a login was made ("amr", as in OpenID Connect): "pwd" the person typed their password;
+# "device" approved in a browser for a program (acct login), which may not approve others.
+AMR_PASSWORD = "pwd"
+AMR_DEVICE = "device"
+
+
+def create_access_token(user_id: uuid.UUID, version: int = 0, amr: str = AMR_PASSWORD) -> str:
     """Identity only: permissions depend on the company a request acts for, so they are
     loaded per request (app.api.deps) instead of being frozen into the token.
-    ``version``: the user's token_version; the token stops working once it changes."""
+    ``version``: the user's token_version; the token stops working once it changes.
+    ``amr``: how the login was made; refreshing keeps it."""
     expire = datetime.now(timezone.utc) + timedelta(
         minutes=settings.JWT_ACCESS_TOKEN_EXPIRE_MINUTES
     )
@@ -39,12 +46,13 @@ def create_access_token(user_id: uuid.UUID, version: int = 0) -> str:
         "sub": str(user_id),
         "type": "access",
         "tv": version,
+        "amr": amr,
         "exp": expire,
     }
     return jwt.encode(payload, settings.JWT_SECRET, algorithm=ALGORITHM)
 
 
-def create_refresh_token(user_id: uuid.UUID, version: int = 0) -> str:
+def create_refresh_token(user_id: uuid.UUID, version: int = 0, amr: str = AMR_PASSWORD) -> str:
     expire = datetime.now(timezone.utc) + timedelta(
         days=settings.JWT_REFRESH_TOKEN_EXPIRE_DAYS
     )
@@ -52,6 +60,7 @@ def create_refresh_token(user_id: uuid.UUID, version: int = 0) -> str:
         "sub": str(user_id),
         "type": "refresh",
         "tv": version,
+        "amr": amr,
         "jti": str(uuid.uuid4()),
         "exp": expire,
     }

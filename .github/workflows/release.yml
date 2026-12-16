@@ -52,3 +52,16 @@ jobs:
           scripts/release-notes.sh "" HEAD > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"
           gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
+
+      # The install docs say @stable, so they never change: point it at the newest release.
+      # Fast-forward only (no --force); a patch to an older line (v0.2.1 after v0.3.0) leaves it.
+      - name: Move the stable branch
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          git fetch -q --tags origin
+          newest=$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+          if [ "$newest" != "$TAG" ]; then
+            echo "$TAG is not the newest release ($newest): stable stays"; exit 0
+          fi
+          git push origin "$(git rev-parse "$TAG^{commit}"):refs/heads/stable"

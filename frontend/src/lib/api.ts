@@ -1,4 +1,5 @@
 import { clearCompany, getCompany } from "@/lib/company";
+import { loginUrlBack } from "@/lib/next";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "";
 
@@ -54,7 +55,7 @@ function endSession(): void {
   localStorage.removeItem("refresh_token");
   clearCompany();
   if (window.location.pathname !== "/login") {
-    window.location.assign("/login");
+    window.location.assign(loginUrlBack());  // and back here afterwards
   }
 }
 
@@ -98,7 +99,10 @@ export async function apiFetch<T>(
     let detail = res.statusText;
     try {
       const body = await res.json();
-      detail = body.detail || JSON.stringify(body);
+      detail = Array.isArray(body.detail)
+        ? // FastAPI's validation errors: "email: value is not a valid email address"
+          body.detail.map((d: { loc?: unknown[]; msg?: string }) => `${(d.loc ?? []).slice(1).join(".")}: ${d.msg}`).join("; ")
+        : body.detail || JSON.stringify(body);
     } catch {
       // ignore parse errors
     }
