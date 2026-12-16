@@ -61,6 +61,14 @@ def invite(
     print_success(f"{email} joined as {role}")
 
 
+@app.command("reset-2fa")
+def reset_two_factor(email: str = typer.Option(..., "--email")) -> None:
+    """Turn off someone's two-factor authentication (they lost their phone and recovery codes).
+    Check it is really them asking first: they then sign in with the password alone."""
+    api_post(f"/api/users/{_user(email)['id']}/2fa/reset")
+    print_success(f"Two-factor authentication is off for {email}; ask them to turn it on again (web Settings)")
+
+
 @app.command()
 def grant(
     email: str = typer.Option(..., "--email"),

@@ -97,6 +97,7 @@ export default function UsersPage() {
             <th className="py-2">Name</th>
             <th>Email</th>
             <th>Roles</th>
+            <th>2FA</th>
             <th>Status</th>
             <th />
           </tr>
@@ -185,6 +186,27 @@ function MemberRow({
             </select>
           )}
         </div>
+      </td>
+      <td className="py-3">
+        {user.two_factor_enabled ? (
+          <span className="inline-flex items-center gap-1">
+            On
+            {!isMe && (
+              <button
+                title="They lost their phone and recovery codes: they sign in with the password alone until they turn it on again"
+                className="rounded border border-gray-300 bg-white px-1.5 py-0.5 text-xs text-gray-800 hover:bg-gray-100"
+                onClick={() => {
+                  if (confirm(`Turn off two-factor authentication for ${user.email}? Do this only after checking it is really them asking.`))
+                    void run(() => api.post(`/api/users/${user.id}/2fa/reset`), `Two-factor authentication turned off for ${user.email}.`);
+                }}
+              >
+                Reset
+              </button>
+            )}
+          </span>
+        ) : (
+          <span className="text-gray-500">Off</span>
+        )}
       </td>
       <td className="py-3">{user.is_active ? "Active" : <span className="text-gray-500">Deactivated</span>}</td>
       <td className="py-3 text-right">

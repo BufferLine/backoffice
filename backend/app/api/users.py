@@ -21,6 +21,8 @@ from app.schemas.user import (
     UserResponse,
     UserUpdate,
 )
+from app.services import two_factor
+from app.services.auth import AMR_PASSWORD
 from app.services.audit import AuditService
 from app.services.auth import end_sessions, hash_password
 from app.tenancy import set_company_context
@@ -43,6 +45,7 @@ async def _user_to_response(
             RoleResponse(id=r.id, name=r.name, description=r.description, is_system=r.is_system)
             for r in roles
         ],
+        two_factor_enabled=two_factor.enabled(user),
         created_at=user.created_at,
         updated_at=user.updated_at,
     )
@@ -204,6 +207,45 @@ async def update_user(
                 input_data=body.model_dump(exclude_none=True),
             )
         await set_company_context(db, current_user.company_id)
+    return await _user_to_response(db, user, current_user.company_id)
+
+
+@router.post("/{user_id}/2fa/reset", response_model=UserResponse)
+async def reset_two_factor(
+    user_id: uuid.UUID,
+    current_user: Annotated[AuthenticatedUser, Depends(require_permission("admin:manage_users"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> UserResponse:
+    """Turn off someone's two-factor authentication: they lost their phone and their recovery
+    codes. They sign in with their password alone, and should turn it on again. Like the account
+    itself, a shared account (or a group administrator's) is reset by a group administrator."""
+    # Not from an API token or a program's login: with someone's password, that would be a
+    # way around their second factor (or your own).
+    if current_user.token_companies is not None or current_user.amr != AMR_PASSWORD:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN,
+                            detail="Resetting two-factor authentication needs a login with your password (web)")
+    user = await _get_member(db, user_id, current_user.company_id)
+    if user.id == current_user.id:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="Turn off your own two-factor authentication in Settings (password and code)")
+    shared = bool(await member_company_ids(db, user.id) - {current_user.company_id}) or user.is_group_admin
+    if shared and not current_user.is_group_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This user's account is shared with other companies (or is a group administrator): "
+                   "ask a group administrator",
+        )
+    if not two_factor.enabled(user):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Two-factor authentication is not on")
+    two_factor.turn_off(user)
+    await db.flush()
+    for company_id in await member_company_ids(db, user.id):
+        await set_company_context(db, company_id)
+        await AuditService(db).log(
+            action="user.2fa_reset", entity_type="user", entity_id=user.id, actor_id=current_user.id,
+            input_data={"email": user.email},
+        )
+    await set_company_context(db, current_user.company_id)
     return await _user_to_response(db, user, current_user.company_id)
 
 

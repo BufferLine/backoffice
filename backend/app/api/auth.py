@@ -38,6 +38,8 @@ from app.services.auth import (
     verify_password,
     verify_token,
 )
+from app.api.two_factor import check_code
+from app.services import two_factor
 from app.services.audit import AuditService
 from app.tenancy import set_company_context
 from app.schemas.user import PasswordChange
@@ -45,6 +47,8 @@ from app.services.company import company_matches, list_memberships
 
 router = APIRouter()
 limiter = Limiter(key_func=get_remote_address)
+# Clients ask for the code when they see this (the detail says it in words).
+TWO_FACTOR_REQUIRED = {"X-Two-Factor": "required"}
 
 
 @router.post("/login", response_model=LoginResponse)
@@ -60,6 +64,15 @@ async def login(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password",
         )
+    if two_factor.enabled(user):
+        # The password was right; now the authenticator app's code (or a recovery code).
+        if not body.otp:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, headers=TWO_FACTOR_REQUIRED,
+                                detail="Two-factor code required: enter the code from your authenticator app")
+        await check_code(db, user, body.otp, HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED, headers=TWO_FACTOR_REQUIRED,
+            detail="Wrong or already used two-factor code"))
+        await db.commit()  # the code (or recovery code) is used up
 
     access_token = create_access_token(user.id, user.token_version)
     refresh_token = create_refresh_token(user.id, user.token_version)
@@ -264,6 +277,7 @@ async def me(
             )
             for r in current_user.roles
         ],
+        two_factor_enabled=two_factor.enabled(current_user.user),
         permissions=current_user.permissions,
         is_group_admin=current_user.is_group_admin,
         company=CompanyBrief.model_validate(current_user.company) if current_user.company else None,
@@ -305,8 +319,11 @@ async def change_password(
             action="user.password_change", entity_type="user", entity_id=user.id, actor_id=user.id,
             input_data={},
         )
+    # The new session signed in the way this one did: a program's (device) login stays one,
+    # so a password change can't turn it into a password login that skipped the second factor.
+    amr = identity.amr or AMR_PASSWORD
     return LoginResponse(
-        access_token=create_access_token(user.id, user.token_version),
-        refresh_token=create_refresh_token(user.id, user.token_version),
+        access_token=create_access_token(user.id, user.token_version, amr),
+        refresh_token=create_refresh_token(user.id, user.token_version, amr),
         token_type="bearer",
     )

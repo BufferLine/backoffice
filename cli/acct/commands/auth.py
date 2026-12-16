@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 import httpx
 import typer
 
-from acct.api_client import api_delete, api_get, api_post
+from acct.api_client import _handle_error, _request, api_delete, api_get, api_post
 from acct import config
 from acct.config import clear_credentials, get_api_url, save_credentials
 from acct.formatters import print_json, print_success, print_table, print_error
@@ -107,6 +107,25 @@ def browser_login(api_url: str, open_browser: bool = True) -> dict:
     raise typer.Exit(1)
 
 
+def password_login(email: str, password: str, otp: str | None = None) -> dict:
+    """POST /api/auth/login; asks for the two-factor code if the account has 2FA on."""
+    body = {"email": email, "password": password}
+    if otp:
+        body["otp"] = otp
+    tries = 0
+    while True:
+        resp = _request("post", "/api/auth/login", json=body)
+        if resp.status_code != 401 or resp.headers.get("x-two-factor") != "required":
+            _handle_error(resp)
+            return resp.json()
+        if "otp" in body:
+            print_error(resp.json().get("detail", "Wrong two-factor code"))
+        tries += 1
+        if tries > 3:
+            raise typer.Exit(1)
+        body["otp"] = typer.prompt("Code from your authenticator app (or a recovery code)")
+
+
 @app.command()
 def login(
     email: str = typer.Option(None, help="Email address (then asks for the password, instead of the browser)"),
@@ -116,6 +135,7 @@ def login(
     replace: bool = typer.Option(False, "--replace", help="Point this profile at --api-url even if it is logged in elsewhere"),
     open_browser: bool = typer.Option(True, "--browser/--no-browser",
                                       help="Open the login link in a browser (it is always printed)"),
+    otp: str = typer.Option(None, "--otp", help="Two-factor code (asked for when the account needs one)"),
 ) -> None:
     """Log in. With no email or token: in the browser (a link and a code to approve, like gh)."""
     if password and not email:
@@ -135,7 +155,7 @@ def login(
         _company_hint()
     elif email and password:
         save_credentials("", api_url)
-        resp = api_post("/api/auth/login", json_data={"email": email, "password": password})
+        resp = password_login(email, password, otp)
         access_token = resp.get("access_token", "")
         refresh_token = resp.get("refresh_token")
         save_credentials(access_token, api_url, refresh_token=refresh_token)
@@ -151,7 +171,7 @@ def login(
         if not password:
             password = typer.prompt("Password", hide_input=True)
         save_credentials("", api_url)
-        resp = api_post("/api/auth/login", json_data={"email": email, "password": password})
+        resp = password_login(email, password, otp)
         access_token = resp.get("access_token", "")
         refresh_token = resp.get("refresh_token")
         save_credentials(access_token, api_url, refresh_token=refresh_token)

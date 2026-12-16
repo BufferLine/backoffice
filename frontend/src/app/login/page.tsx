@@ -2,7 +2,7 @@
 
 import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { api } from "@/lib/api";
+import { api, ApiError } from "@/lib/api";
 import { clearCompany, getCompany, startCompanySession } from "@/lib/company";
 import type { AuthTokens, Me } from "@/lib/types";
 import { safeNext } from "@/lib/next";
@@ -20,6 +20,9 @@ function LoginForm() {
   const next = safeNext(useSearchParams().get("next"));
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  // Accounts with two-factor authentication: the authenticator app's code, after the password.
+  const [needCode, setNeedCode] = useState(false);
+  const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -31,6 +34,7 @@ function LoginForm() {
       const data = await api.post<AuthTokens>("/api/auth/login", {
         email,
         password,
+        ...(needCode ? { otp: code } : {}),
       });
       localStorage.setItem("access_token", data.access_token);
       if (data.refresh_token) {
@@ -53,7 +57,14 @@ function LoginForm() {
       // One company: nothing to choose. Several: pick one first. None: Settings explains.
       router.push(me.companies.length === 1 ? "/" : "/settings");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Login failed");
+      if (err instanceof ApiError && err.status === 401 && /two-factor/i.test(err.detail)) {
+        // The password was right: ask for the code (or say it was wrong).
+        setError(needCode ? err.detail : "");
+        setNeedCode(true);
+        setCode("");
+      } else {
+        setError(err instanceof ApiError ? err.detail : err instanceof Error ? err.message : "Login failed");
+      }
     } finally {
       setLoading(false);
     }
@@ -91,6 +102,24 @@ function LoginForm() {
               className="mt-1 block w-full rounded border border-gray-300 bg-white px-3 py-2 text-gray-900 focus:border-blue-500 focus:outline-none"
             />
           </div>
+          {needCode && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700">
+                Code from your authenticator app
+              </label>
+              <input
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                required
+                autoFocus
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                placeholder="123456"
+                className="mt-1 block w-full rounded border border-gray-300 bg-white px-3 py-2 text-center font-mono text-lg tracking-widest text-gray-900 focus:border-blue-500 focus:outline-none"
+              />
+              <p className="mt-1 text-xs text-gray-500">Lost your phone? Enter one of your recovery codes instead.</p>
+            </div>
+          )}
           <button
             type="submit"
             disabled={loading}

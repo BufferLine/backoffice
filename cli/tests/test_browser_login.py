@@ -98,7 +98,7 @@ def test_older_server_says_use_the_password(runner, no_wait):
 
 def test_email_still_asks_for_the_password(runner):
     with patch.object(auth, "browser_login") as browser, patch.object(auth, "save_credentials"), \
-         patch.object(auth, "api_post", return_value={"access_token": "a", "refresh_token": "r"}), \
+         patch.object(auth, "password_login", return_value={"access_token": "a", "refresh_token": "r"}), \
          patch.object(auth, "_company_hint"):
         result = runner.invoke(app, ["login", "--api-url", "https://bo.example.test", "--email", "me@example.test"],
                                input="hunter22\n")

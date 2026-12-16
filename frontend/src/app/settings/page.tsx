@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
+import TwoFactorCard from "@/components/TwoFactorCard";
 import { clearCompany, getCompany, setCompany } from "@/lib/company";
 import type { Me } from "@/lib/types";
 
@@ -290,7 +291,7 @@ export default function SettingsPage() {
                       MFA
                     </p>
                     <p className="mt-2 text-base font-semibold">
-                      Hardware key + TOTP
+                      {me?.two_factor_enabled ? "Authenticator app" : "Off"}
                     </p>
                   </div>
                   <div className="rounded-2xl border border-white/8 bg-white/5 p-4">
@@ -314,6 +315,12 @@ export default function SettingsPage() {
 
         <section className="grid gap-6 xl:grid-cols-[1.3fr_0.95fr]">
           <div className="space-y-6">
+            {me && (
+              <TwoFactorCard
+                enabled={me.two_factor_enabled}
+                onChange={() => void api.get<Me>("/api/auth/me").then(setMe)}
+              />
+            )}
             <div className="rounded-[1.75rem] border border-[var(--card-border)] bg-[var(--card)] p-7 shadow-[0_24px_70px_rgba(15,23,42,0.06)]">
               <SectionHeading
                 eyebrow="Identity"

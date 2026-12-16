@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, EmailStr, field_validator
+from pydantic import Field, BaseModel, EmailStr, field_validator
 
 
 class PermissionResponse(BaseModel):
@@ -28,6 +28,7 @@ class UserResponse(BaseModel):
     name: str
     is_active: bool
     roles: list[RoleResponse]
+    two_factor_enabled: bool = False  # signs in with a code from an authenticator app too
     created_at: datetime
     updated_at: datetime
 
@@ -84,6 +85,9 @@ class UserUpdate(BaseModel):
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str
+    # The authenticator app's code (or a recovery code), for an account with two-factor
+    # authentication. Without it, such an account gets 401 with X-Two-Factor: required.
+    otp: str | None = Field(None, max_length=32)
 
 
 class LoginResponse(BaseModel):
