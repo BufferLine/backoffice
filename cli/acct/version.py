@@ -177,10 +177,22 @@ def server_version(api_url: str) -> dict:
     """
     from acct.config import get_token
 
-    token = get_token()
-    headers = {"Authorization": f"Bearer {token}"} if token else {}
-    resp = httpx.get(f"{api_url.rstrip('/')}/api/version", headers=headers, timeout=10)
+    def get() -> httpx.Response:
+        token = get_token()
+        headers = {"Authorization": f"Bearer {token}"} if token else {}
+        return httpx.get(f"{api_url.rstrip('/')}/api/version", headers=headers, timeout=10)
+
+    resp = get()
     if resp.status_code == 404:
         raise httpx.HTTPError("the server has no /api/version: it runs a release older than 0.2.0")
     resp.raise_for_status()
-    return resp.json()
+    body = resp.json()
+    # An expired access token gets the anonymous answer (no 401): refresh it once and ask again.
+    if "commit" not in body and get_token():
+        from acct.api_client import _try_refresh
+
+        if _try_refresh():
+            retry = get()
+            if retry.is_success:
+                body = retry.json()
+    return body

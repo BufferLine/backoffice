@@ -150,3 +150,32 @@ def test_install_kind_from_marker_files(tmp_path, monkeypatch, marker, kind):
     monkeypatch.setattr(v, "_checkout", lambda: None)
     monkeypatch.setattr(v.sys, "prefix", str(env))
     assert v.install_kind() == kind
+
+
+def test_server_version_refreshes_an_expired_token(monkeypatch):
+    tokens = iter(["expired", "fresh", "fresh"])
+    current = {"token": next(tokens)}
+    monkeypatch.setattr("acct.config.get_token", lambda: current["token"])
+
+    def refresh():
+        current["token"] = "fresh"
+        return True
+
+    monkeypatch.setattr("acct.api_client._try_refresh", refresh)
+
+    def fake_get(url, headers, timeout):
+        request = httpx.Request("GET", url)
+        if headers.get("Authorization") == "Bearer fresh":
+            return httpx.Response(200, json={"version": "0.2.0", "commit": "abc", "schema": {}}, request=request)
+        return httpx.Response(200, json={"version": "0.2.0"}, request=request)
+
+    monkeypatch.setattr(v.httpx, "get", fake_get)
+    assert v.server_version("https://example.test")["commit"] == "abc"
+
+
+def test_server_version_anonymous_needs_no_refresh(monkeypatch):
+    monkeypatch.setattr("acct.config.get_token", lambda: None)
+    monkeypatch.setattr("acct.api_client._try_refresh", lambda: pytest.fail("refreshed without a token"))
+    monkeypatch.setattr(v.httpx, "get", lambda url, headers, timeout: httpx.Response(
+        200, json={"version": "0.2.0"}, request=httpx.Request("GET", url)))
+    assert v.server_version("https://example.test") == {"version": "0.2.0"}
