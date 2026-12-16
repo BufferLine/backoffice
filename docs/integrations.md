@@ -227,6 +227,11 @@ API reference: https://docs.api.aspireapp.com/api (OpenAPI spec: `/api/v1.yaml`)
 - `POST /public/v1/login` with `{"grant_type": "client_credentials", "client_id", "client_secret"}`
 - Returns `access_token` + `expires_in` (900s); cached in memory, refreshed 60s before expiry and on 401
 - Create the API key in the Aspire web app (API menu). The client secret is shown only once.
+- Aspire accepts API calls only from IP addresses you have asked Aspire support to allow; from any
+  other address every call gets `403` from `awselb`. To run the server somewhere else meanwhile, send
+  just the Aspire calls through an allowed machine: `ASPIRE_PROXY_URL=http://<host>:<port>`, an HTTP
+  proxy that tunnels HTTPS (`CONNECT`). TLS stays end to end, so the proxy sees only the host name.
+  Keep the proxy private (e.g. on a Tailscale address) and let it reach only `api.aspireapp.com:443`.
 
 ### Transaction Sync
 - `GET /public/v1/transactions?start_date=YYYY-MM-DDTHH:mm:ssZ&page=N` (page-based, `metadata.next_page_url`)
