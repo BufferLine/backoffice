@@ -102,6 +102,7 @@ jobs:
       S3_BUCKET: backoffice
       S3_REGION: us-east-1
       JWT_SECRET: ci_test_jwt_secret_not_for_production_use
+      FEEDBACK_UPSTREAM_URL: "" # never send E2E feedback to BufferLine's live inbox
       API_BASE_URL: http://localhost:8000
       CORS_ORIGINS: http://localhost:3000
 

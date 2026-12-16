@@ -49,6 +49,10 @@ soft_reset() {
   fi
 }
 
+# The test servers this script starts must never send feedback to BufferLine's live
+# inbox (the default upstream): an empty value turns feedback off.
+export FEEDBACK_UPSTREAM_URL=""
+
 # ── Setup: Python env ──
 # Run every phase inside backend/.venv with backend[dev] installed, so pytest
 # never picks up a global interpreter with stale dependencies. Reinstall only

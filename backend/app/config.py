@@ -10,9 +10,9 @@ _WEAK_JWT_SECRETS = frozenset({
 })
 
 
-# BufferLine's feedback inbox (BufferLine/feedback-inbox). None until it is deployed:
-# then feedback is off unless FEEDBACK_UPSTREAM_URL is set.
-DEFAULT_FEEDBACK_UPSTREAM_URL: str | None = None
+# BufferLine's feedback inbox (BufferLine/feedback-inbox, a Cloudflare Worker). A permanent
+# address: installations that never set FEEDBACK_UPSTREAM_URL send here.
+DEFAULT_FEEDBACK_UPSTREAM_URL: str | None = "https://feedback.bufferline.org/v1/feedback"
 
 
 class Settings(BaseSettings):
