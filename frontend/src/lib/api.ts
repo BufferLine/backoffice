@@ -19,9 +19,39 @@ function isCompanyChoiceError(status: number, detail: string): boolean {
   );
 }
 
+// Paths whose 401 means "wrong credentials", not "session over".
+const SIGN_IN_PATHS = ["/api/auth/login", "/api/auth/refresh", "/api/setup/"];
+
+/** Swap the refresh token for new tokens; false if the session is over. */
+async function refreshSession(): Promise<boolean> {
+  const refresh = localStorage.getItem("refresh_token");
+  if (!refresh) return false;
+  const res = await fetch(`${API_URL}/api/auth/refresh`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ refresh_token: refresh }),
+  });
+  if (!res.ok) return false;
+  const data = await res.json();
+  localStorage.setItem("access_token", data.access_token);
+  if (data.refresh_token) localStorage.setItem("refresh_token", data.refresh_token);
+  return true;
+}
+
+/** The session ended (expired, password changed or reset, account deactivated): sign in again. */
+function endSession(): void {
+  localStorage.removeItem("access_token");
+  localStorage.removeItem("refresh_token");
+  clearCompany();
+  if (window.location.pathname !== "/login") {
+    window.location.assign("/login");
+  }
+}
+
 export async function apiFetch<T>(
   path: string,
   options?: RequestInit,
+  retried = false,
 ): Promise<T> {
   const token =
     typeof window !== "undefined" ? localStorage.getItem("access_token") : null;
@@ -41,6 +71,14 @@ export async function apiFetch<T>(
     ...options,
     headers,
   });
+
+  const signingIn = SIGN_IN_PATHS.some((p) => path.startsWith(p));
+  if (res.status === 401 && token && !signingIn && typeof window !== "undefined") {
+    if (!retried && (await refreshSession())) {
+      return apiFetch<T>(path, options, true);
+    }
+    endSession();
+  }
 
   if (!res.ok) {
     let detail = res.statusText;
