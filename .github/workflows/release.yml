@@ -1,0 +1,54 @@
+# Publishes a release when the version on main changes (scripts/release.sh opens that PR):
+# tags the commit vX.Y.Z and creates the GitHub Release with notes from scripts/release-notes.sh.
+# `acct update` and `scripts/update.sh` install from these releases. Guide: docs/releasing.md
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: [backend/app/version.py]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # all tags and commits, for the notes
+
+      - name: Read the version
+        id: version
+        run: |
+          backend=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' backend/app/version.py)
+          cli=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' cli/acct/__init__.py)
+          frontend=$(jq -r .version frontend/package.json)
+          if [ "$backend" != "$cli" ] || [ "$backend" != "$frontend" ]; then
+            echo "::error::versions differ: backend $backend, cli $cli, frontend $frontend"; exit 1
+          fi
+          if ! [[ $backend =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::$backend is not X.Y.Z (scripts/update.sh and acct update only follow X.Y.Z releases)"; exit 1
+          fi
+          echo "tag=v$backend" >> "$GITHUB_OUTPUT"
+
+      - name: Tag and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG is already released"; exit 0
+          fi
+          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null && \
+             [ "$(git rev-parse "$TAG^{commit}")" != "$GITHUB_SHA" ]; then
+            echo "::error::tag $TAG exists on another commit; delete it or release a new version"; exit 1
+          fi
+          scripts/release-notes.sh "" HEAD > "$RUNNER_TEMP/notes.md"
+          cat "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"

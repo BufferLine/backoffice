@@ -17,7 +17,25 @@ def test_payload_carries_only_operator_fields_plus_identity(monkeypatch):
     assert set(payload) == {"id", "install_id", "service", "category", "text", "error_output", "meta"}
     assert payload["id"] == str(fid)
     assert payload["service"] == "backoffice"
-    assert set(payload["meta"]) == {"backend_version", "cli_version"}
+    assert set(payload["meta"]) == {"backend_version", "cli_version"} | ({"backend_commit"} if fb.commit() else set())
+
+
+def test_meta_names_the_releases_and_commits(monkeypatch):
+    # So the inbox can group reports by release: the server's version and commit, and the CLI's.
+    monkeypatch.setattr(fb, "commit", lambda: "0123456789abcdef0123")
+    payload = fb.build_payload(uuid.uuid4(), {
+        "category": "bug", "text": "t", "cli_version": "0.2.0", "cli_commit": "fedcba9876",
+    })
+    assert payload["meta"] == {
+        "backend_version": fb.__version__, "backend_commit": "0123456789ab",
+        "cli_version": "0.2.0", "cli_commit": "fedcba9876",
+    }
+
+
+def test_meta_without_a_known_commit(monkeypatch):
+    monkeypatch.setattr(fb, "commit", lambda: None)
+    payload = fb.build_payload(uuid.uuid4(), {"category": "bug", "text": "t"})
+    assert payload["meta"] == {"backend_version": fb.__version__}
 
 
 def test_install_id_is_stable_uuid_derived_one_way_from_jwt_secret(monkeypatch):

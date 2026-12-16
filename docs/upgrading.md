@@ -1,12 +1,77 @@
 # Upgrading
 
-Every upgrade: back up first. `scripts/update.sh` now stops the service, runs
-`scripts/backup.sh`, and only then pulls and migrates; if the backup fails, nothing changes. So it
-needs the PostgreSQL client tools (`pg_dump`, [backup.md](backup.md)). A backup restores with
-`scripts/restore.sh`. The update that brings in these scripts still runs the old `update.sh`,
-which takes no backup, so back up by hand before that one (`pg_dump`, below).
+Releases are tagged `vX.Y.Z` on GitHub ([releases](https://github.com/BufferLine/backoffice/releases));
+each has notes that list its new database migrations and breaking changes first. Update to releases,
+not to `main`, and read the notes and the section for the release below before you update.
 
-## Several companies (multi-company)
+## What runs now
+
+```bash
+acct version
+```
+
+shows the CLI's release and the server's: version, commit, and whether the server's database has
+migrations that haven't run. The server answers the same at `GET /api/version`.
+
+## Update the server (native install)
+
+```bash
+scripts/update.sh --check          # what runs, what the latest release is, how many migrations it adds
+scripts/update.sh                  # update to the latest release
+scripts/update.sh --to v0.3.0      # or to a given release
+```
+
+It stops the service, backs up the database with `scripts/backup.sh` ([Backups](backup.md); it needs
+`pg_dump`), checks out the release, installs, migrates, starts the service and checks
+`http://127.0.0.1:8000/health` (`HEALTH_URL` to change it).
+
+- If the backup fails, nothing changes and the service starts again.
+- If installing or migrating fails, the code goes back to what ran before and the service starts
+  again. A failed migration changes nothing: an update's migrations run in one transaction.
+- If the new release is migrated but doesn't answer, nothing is rolled back (the old code may not
+  work with the migrated database). Restore the backup from step 2 with `scripts/restore.sh` and
+  check out the previous release, or fix forward.
+- It refuses to go back to an older release, and to update a checkout with local changes. Going
+  back means restoring the backup taken before the update.
+
+**Installed before v0.2.0?** Your `scripts/update.sh` is an older one that follows `main`. Read
+[v0.2.0](#v020) below, then:
+
+```bash
+git fetch --tags origin && git show v0.2.0:scripts/update.sh > scripts/update-to-v0.2.0.sh \
+  && bash scripts/update-to-v0.2.0.sh --to v0.2.0; rm -f scripts/update-to-v0.2.0.sh
+```
+
+That runs v0.2.0's script: it stops the service, backs up with `scripts/backup.sh` (if your
+checkout has none, it stops there with nothing changed: back up by hand and add `SKIP_BACKUP=1`),
+checks out v0.2.0, installs, migrates and starts it. From then on `scripts/update.sh` updates to
+releases.
+
+## Update the server (Docker)
+
+Check out the release, build, stop the backend, back up, migrate, start:
+[Updating the Docker stack](self-hosting.md#updating-the-docker-stack).
+
+## Update the CLI
+
+```bash
+acct update --check     # is there a newer release, and what's in it
+acct update             # install it (pipx, uv tool or pip, the way acct was installed)
+```
+
+`acct update` never changes the server. Keep the CLI on the server's minor release: every command
+warns once when they differ, and `acct update --to vX.Y.Z` installs a given one.
+
+# Release notes by version
+
+Steps a release needs beyond `scripts/update.sh`, newest first.
+
+## v0.2.0
+
+The first tagged release. An installation from before it runs some earlier commit of `main`; these
+sections cover what changed since then. Every upgrade: back up first.
+
+### Several companies (multi-company)
 
 **Breaking changes (API)**: a user who belongs to several companies must send
 `X-Company` (CLI: `--company`); access tokens no longer embed permissions; `/api/users`
@@ -29,18 +94,18 @@ credentials stay with the first company unless `INTEGRATIONS_COMPANY` names anot
 details, and how to replace one-deployment-per-entity setups:
 [multi-company.md](multi-company.md#upgrading).
 
-## v0.2.0 — Payment Allocations & Loans
+### Payment allocations and loans
 
 **Breaking changes**: None. Fully backward compatible.
 
-### What changed
+#### What changed
 
 - **New table: `loans`** — Track shareholder loans, director loans, bank loans with principal, interest rate, maturity, and repayment status.
 - **New table: `payment_allocations`** — Many-to-many relationship between payments and documents (invoices, expenses, loans, payroll). Enables partial payments, split payments, and loan repayment tracking.
 - **New API endpoints**: 7 loan endpoints (`/api/loans/*`), 3 allocation endpoints (`/api/payments/*/allocate`, `/api/payments/*/allocations`, `/api/payments/allocations/*`).
 - **New permissions**: `loan:read`, `loan:write` — automatically seeded on server startup.
 
-### How payments work now
+#### How payments work now
 
 Previously, each `Payment` was linked to exactly one document via `related_entity_type` + `related_entity_id` (1:1). This still works and is unchanged.
 
@@ -58,21 +123,23 @@ Loan $60,000 (shareholder loan)
   Outstanding = $50,000
 ```
 
-### Upgrade steps
+#### Upgrade steps
 
-#### 1. Back up your database
+`scripts/update.sh` does steps 1–5 (above). By hand:
+
+##### 1. Back up your database
 
 ```bash
 pg_dump -h localhost -U backoffice backoffice > backup_before_v020.sql
 ```
 
-#### 2. Pull the latest code
+##### 2. Check out the release
 
 ```bash
-git pull origin main
+git fetch --tags origin && git checkout v0.2.0
 ```
 
-#### 3. Install new dependencies
+##### 3. Install new dependencies
 
 ```bash
 cd backend
@@ -82,7 +149,7 @@ pip install -e "."
 
 No new Python packages are required for this release.
 
-#### 4. Run the migration
+##### 4. Run the migration
 
 ```bash
 cd backend
@@ -95,7 +162,7 @@ This migration:
 2. Creates the `payment_allocations` table with indexes
 3. **Automatically migrates existing payment data**: All payments with `related_entity_type` and `related_entity_id` are copied into `payment_allocations` so outstanding balance calculations work immediately
 
-#### 5. Restart the server
+##### 5. Restart the server
 
 ```bash
 # Development
@@ -107,7 +174,7 @@ docker compose restart backend
 
 On startup, the new `loan:read` and `loan:write` permissions are automatically seeded.
 
-#### 6. Verify
+##### 6. Verify
 
 ```bash
 # Check migration applied
@@ -122,11 +189,11 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/api/payments/$PAYME
 # Should return existing payment linkages as allocations
 ```
 
-### Deprecation notice
+#### Deprecation notice
 
 `Payment.related_entity_type` and `Payment.related_entity_id` are **soft-deprecated**. They continue to work but new code should use `PaymentAllocation` for linking payments to documents. These fields will be removed in a future version.
 
-### Rollback
+#### Rollback
 
 If you need to roll back:
 

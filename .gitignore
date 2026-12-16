@@ -53,3 +53,4 @@ settings-impl.png
 # Backups (scripts/backup.sh) and their settings
 backups/
 .env.backup
+REVISION

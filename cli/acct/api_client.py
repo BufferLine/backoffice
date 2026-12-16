@@ -3,6 +3,7 @@ import os
 import httpx
 import typer
 from acct.config import company_choice, current_company, get_api_url, get_refresh_token, get_token, update_token
+from acct.version import check_server_header
 
 _announced = False
 
@@ -56,6 +57,7 @@ def _request(method: str, path: str, **kwargs) -> httpx.Response:
     if resp.status_code == 401 and _try_refresh():
         with get_client() as client:
             resp = getattr(client, method)(path, **kwargs)
+    check_server_header(resp)
     return resp
 
 

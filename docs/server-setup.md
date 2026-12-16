@@ -288,21 +288,16 @@ separate bucket and key for backups, not the app's `S3_ACCESS_KEY`.
 ## 9. Updating
 
 ```bash
-scripts/update.sh
+scripts/update.sh --check    # the running release, the latest one, and how many migrations it adds
+scripts/update.sh            # update to the latest release (or --to vX.Y.Z)
 ```
 
-This script:
-1. Pulls latest code from `main`
-2. Installs updated backend dependencies
-3. Backs up the database with `scripts/backup.sh`. If the backup fails, the update stops
-   with nothing changed
-4. Stops the launchd service, then runs Alembic migrations (a running server would hold
-   locks the migration needs; if the migration fails, the service stays stopped and the
-   script says so)
-5. Starts the launchd service
+It stops the launchd service, backs up the database with `scripts/backup.sh` (if that fails,
+nothing changes), checks out the release, installs, migrates and starts the service. If installing
+or migrating fails, it goes back to the previous release. Details, and the release notes to read
+first: [Upgrading](upgrading.md).
 
-With Docker (section 6), back up with `scripts/backup.sh` and stop the backend container before
-migrating: `docker compose -f docker-compose.production.yml stop backend`.
+With Docker (section 6): [Updating the Docker stack](self-hosting.md#updating-the-docker-stack).
 
 ---
 

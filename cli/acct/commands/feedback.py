@@ -6,14 +6,14 @@ sent, after it is shown: never ledger data.
 """
 import re
 import sys
-from importlib import metadata
 from typing import Optional
 
 import typer
 
-from acct import config
+from acct import __version__, config
 from acct.api_client import _handle_error, _request
 from acct.formatters import print_error, print_success
+from acct.version import cli_commit
 
 app = typer.Typer(help="Send feedback about the backoffice to its maintainers")
 
@@ -43,10 +43,7 @@ def _strip_hidden(value: Optional[str]) -> tuple[Optional[str], int]:
 
 
 def cli_version() -> str:
-    try:
-        return metadata.version("backoffice-cli")
-    except metadata.PackageNotFoundError:
-        return "unknown"
+    return __version__
 
 
 def _tail(text: str, limit: int) -> str:
@@ -114,6 +111,9 @@ def send(
         error = _tail(error, MAX_ERROR)
 
     payload = {"category": category, "text": text, "cli_version": cli_version()}
+    commit = cli_commit()
+    if commit:
+        payload["cli_commit"] = commit[:12]
     if command:
         payload["command"] = command
     if error:
@@ -124,8 +124,8 @@ def send(
     typer.echo(f"  profile:     {config.current_profile()} ({config.get_api_url()})")
     typer.echo(f"  delivered:   {_describe(dest)}")
     typer.echo(f"  category:    {category}")
-    typer.echo(f"  cli_version: {payload['cli_version']}")
-    typer.echo("  + added by the server: service 'backoffice', installation id, backend version")
+    typer.echo(f"  cli_version: {payload['cli_version']}" + (f" ({payload['cli_commit']})" if commit else ""))
+    typer.echo("  + added by the server: service 'backoffice', installation id, backend version and commit")
     if hidden:
         typer.echo(f"  ! removed {hidden} invisible character(s) (zero-width, bidi, tag, control) from the text")
     if command:

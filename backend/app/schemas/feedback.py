@@ -13,6 +13,7 @@ class FeedbackCreate(BaseModel):
     command: Optional[str] = Field(None, max_length=500)
     error_output: Optional[str] = Field(None, max_length=4000)
     cli_version: Optional[str] = Field(None, max_length=64)
+    cli_commit: Optional[str] = Field(None, max_length=64)
 
     @field_validator("text")
     @classmethod

@@ -24,6 +24,8 @@ from app.api import payment_methods
 from app.api import integrations as integrations_router
 from app.api import journal, fx_conversion, ledger
 from app.api import feedback as feedback_router
+from app.api import version as version_router
+from app.version import __version__
 from app.api.payroll import employees_router
 from app.database import AsyncSessionLocal
 from app.services.auth import seed_permissions, seed_roles
@@ -118,7 +120,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="Backoffice Operations API",
-    version="0.1.0",
+    version=__version__,
     description="Backoffice operations system for Singapore-based entity",
     lifespan=lifespan,
 )
@@ -141,6 +143,7 @@ app.add_middleware(
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
     response = await call_next(request)
+    response.headers["X-Backoffice-Version"] = __version__  # the CLI warns when it differs from its own
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
@@ -188,6 +191,7 @@ app.include_router(journal.router, prefix="/api/journal-entries", tags=["journal
 app.include_router(fx_conversion.router, prefix="/api/fx-conversions", tags=["fx-conversion"])
 app.include_router(ledger.router, prefix="/api/ledger", tags=["ledger"])
 app.include_router(feedback_router.router, prefix="/api/feedback", tags=["feedback"])
+app.include_router(version_router.router, prefix="/api/version", tags=["version"])
 
 
 @app.get("/health")

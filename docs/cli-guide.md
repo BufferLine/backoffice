@@ -5,14 +5,40 @@ Full reference for the `acct` command-line interface.
 ## Installation
 
 ```bash
-pip install "git+https://github.com/BufferLine/backoffice.git#subdirectory=cli"
+pipx install "git+https://github.com/BufferLine/backoffice.git@v0.2.0#subdirectory=cli"
 ```
 
-Verify:
+(Use the [latest release](https://github.com/BufferLine/backoffice/releases)'s tag, the one your server
+runs. `pip install` works too.) Verify:
 
 ```bash
-acct --help
+acct version
 ```
+
+---
+
+## Versions and updates
+
+### `acct version`
+
+This CLI's release and commit, and the server's: version, commit, and whether its database has
+migrations that haven't run (`GET /api/version`, no sign-in needed). It warns when the CLI and the
+server are different minor releases (e.g. 0.2.x and 0.3.x); every other command warns about that
+too, once.
+
+### `acct update`
+
+```bash
+acct update --check          # Is there a newer release? Shows its notes
+acct update                  # Install the latest release of the CLI (asks first; --yes doesn't)
+acct update --to v0.2.0      # Install a given release, e.g. the one your server runs
+```
+
+It installs the CLI the way it was installed (pipx, `uv tool` or pip) from the release's tag on
+GitHub, and contacts nothing but GitHub. It never changes the server: when the server runs an older
+release it says so, and its operator updates it on the server with `scripts/update.sh`
+([Upgrading](upgrading.md)). A CLI installed from a checkout (`pip install -e cli`) is updated with
+git instead. Forks: `ACCT_RELEASE_REPO=owner/name`.
 
 ---
 

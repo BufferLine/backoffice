@@ -105,6 +105,13 @@ else
   fail "acct whoami" "$OUTPUT"
 fi
 
+OUTPUT=$(acct_run version)
+if echo "$OUTPUT" | grep -q '"pending": false' && ! echo "$OUTPUT" | grep -q "warning:"; then
+  pass "acct version (CLI and server match, database migrated)"
+else
+  fail "acct version" "$OUTPUT"
+fi
+
 # -------------------------------------------------------------------------
 # 3. Client
 # -------------------------------------------------------------------------

@@ -25,3 +25,4 @@
 * [Development setup](development.md)
 * [Testing](testing.md)
 * [Architecture](architecture.md)
+* [Releasing](releasing.md)
