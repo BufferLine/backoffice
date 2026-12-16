@@ -25,6 +25,7 @@ from app.api import integrations as integrations_router
 from app.api import journal, fx_conversion, ledger
 from app.api import feedback as feedback_router
 from app.api import version as version_router
+from app.api import device_login
 from app.version import __version__
 from app.api.payroll import employees_router
 from app.database import AsyncSessionLocal
@@ -165,6 +166,7 @@ async def security_headers(request: Request, call_next):
     return response
 
 app.include_router(setup.router, prefix="/api/setup", tags=["setup"])
+app.include_router(device_login.router, prefix="/api/auth/device", tags=["auth"])
 app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
 app.include_router(users.router, prefix="/api/users", tags=["users"])
 app.include_router(companies.router, prefix="/api/companies", tags=["companies"])

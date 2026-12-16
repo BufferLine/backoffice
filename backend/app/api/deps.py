@@ -44,8 +44,11 @@ class AuthenticatedUser:
         roles: list[Role] | None = None,
         company: Company | None = None,
         token_companies: frozenset[uuid.UUID] | None = None,
+        amr: str | None = None,
     ) -> None:
         self.user = user
+        # How a login (JWT) was made: "pwd" or "device" (approved for a program). None: API token.
+        self.amr = amr
         self.permissions = permissions
         self.roles = roles or []
         self.company = company
@@ -104,7 +107,8 @@ async def get_identity(
         raise _unauthorized("User not found or inactive")
     if payload is not None and not token_is_current(payload, user):
         raise _unauthorized("Session ended (password changed or reset); log in again")
-    return AuthenticatedUser(user=user, permissions=[], token_companies=token_companies)
+    amr = payload.get("amr", "pwd") if payload is not None else None
+    return AuthenticatedUser(user=user, permissions=[], token_companies=token_companies, amr=amr)
 
 
 async def _with_company(
@@ -131,6 +135,7 @@ async def _with_company(
         roles=membership.roles,
         company=membership.company,
         token_companies=identity.token_companies,
+        amr=identity.amr,
     )
 
 

@@ -84,6 +84,7 @@ scripts/                  # Dev/test/deploy scripts
 | Testing & CI | [docs/testing.md](docs/testing.md) |
 | Architecture | [docs/architecture.md](docs/architecture.md) |
 | CLI guide | [docs/cli-guide.md](docs/cli-guide.md) |
+| Setting up `acct` with an AI agent (browser login, no-shell check) | [docs/agents.md](docs/agents.md) |
 | Onboarding | [docs/onboarding.md](docs/onboarding.md) |
 | Self-hosting options, settings reference | [docs/self-hosting.md](docs/self-hosting.md) |
 | Database (Postgres options, `DATABASE_URL`) | [docs/database.md](docs/database.md) |

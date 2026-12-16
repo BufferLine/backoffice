@@ -1,13 +1,23 @@
 "use client";
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
 import { clearCompany, getCompany, startCompanySession } from "@/lib/company";
 import type { AuthTokens, Me } from "@/lib/types";
+import { safeNext } from "@/lib/next";
 
 export default function LoginPage() {
+  return (
+    <Suspense>
+      <LoginForm />
+    </Suspense>
+  );
+}
+
+function LoginForm() {
   const router = useRouter();
+  const next = safeNext(useSearchParams().get("next"));
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -34,6 +44,12 @@ export default function LoginPage() {
       if (stored && !me.companies.some((c) => c.code === stored)) {
         clearCompany();
       }
+      // Back where you were: approving an `acct login` (/device) needs no company; any other
+      // page does, so with several companies choose one first (Settings).
+      if (next && (next.startsWith("/device") || me.companies.length === 1)) {
+        router.push(next);
+        return;
+      }
       // One company: nothing to choose. Several: pick one first. None: Settings explains.
       router.push(me.companies.length === 1 ? "/" : "/settings");
     } catch (err) {
@@ -45,7 +61,7 @@ export default function LoginPage() {
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-gray-50">
-      <div className="w-full max-w-sm space-y-6 rounded-lg bg-white p-8 shadow">
+      <div className="w-full max-w-sm space-y-6 rounded-lg bg-white p-8 text-gray-900 shadow">
         <h1 className="text-center text-2xl font-bold">Backoffice Login</h1>
         {error && (
           <p className="rounded bg-red-50 p-3 text-sm text-red-600">{error}</p>

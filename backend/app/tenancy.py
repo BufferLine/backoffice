@@ -43,6 +43,7 @@ GLOBAL_TABLES = frozenset({
     "api_tokens",
     "companies",
     "currencies",
+    "device_logins",
     "permissions",
     "role_permissions",
     "roles",

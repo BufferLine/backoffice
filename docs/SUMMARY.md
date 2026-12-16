@@ -14,6 +14,7 @@
 
 ## Using the backoffice
 
+* [Using it with an AI agent](agents.md)
 * [Onboarding](onboarding.md)
 * [CLI guide](cli-guide.md)
 * [Several companies](multi-company.md)
