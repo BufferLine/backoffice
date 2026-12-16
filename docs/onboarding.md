@@ -15,6 +15,10 @@ First-time setup guide for Backoffice. Follow these steps after the server is ru
 
 Run `acct init` to register your company and get a one-time admin setup link.
 
+> Until this step and the setup link are done, anyone who can reach the server can claim it
+> ([#62](https://github.com/BufferLine/backoffice/issues/62)). On a server that will be public,
+> do it before it is reachable: [Server setup, section 8](server-setup.md#8-first-run).
+
 ```bash
 acct init --api-url https://your-domain.com
 ```
