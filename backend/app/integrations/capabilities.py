@@ -15,6 +15,7 @@ class Capability(str, Enum):
     PUSH_INVOICE = "push_invoice"
     PUSH_EXPENSE = "push_expense"
     FETCH_FX_RATE = "fetch_fx_rate"
+    LIST_RECEIVING_ACCOUNTS = "list_receiving_accounts"
 
 
 @dataclass
@@ -68,6 +69,24 @@ class FXRate:
     inverse_rate: Decimal | None = None
     valid_until: datetime | None = None
     raw_data: dict | None = None
+
+
+@dataclass
+class ReceivingAccount:
+    """Bank details a payer needs to send one currency to us (one row per account and currency)."""
+
+    provider_account_id: str
+    currency: str
+    account_name: str
+    account_number: str
+    bank_name: str
+    swift_code: str | None = None
+    country_code: str | None = None
+    nickname: str | None = None
+    # LOCAL and/or SWIFT: how this currency can be sent. Empty when the provider does not say.
+    transfer_methods: list[str] = field(default_factory=list)
+    # Local routing details, e.g. {"bank_code": ["7171"]}; clearing systems may differ in value
+    routing_codes: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass

@@ -16,6 +16,7 @@ from app.integrations.base import (
     FXRateProvider,
     IntegrationProvider,
     PaymentLinkProvider,
+    ReceivingAccountProvider,
     TransactionSyncProvider,
     TransferProvider,
     WebhookProvider,
@@ -24,6 +25,7 @@ from app.integrations.capabilities import (
     BalanceInfo,
     FXRate,
     PaymentLinkResult,
+    ReceivingAccount,
     SyncedTransaction,
     TransferResult,
     WebhookEvent,
@@ -45,6 +47,7 @@ class AirwallexProvider(
     TransferProvider,
     FXRateProvider,
     PaymentLinkProvider,
+    ReceivingAccountProvider,
 ):
     """Airwallex integration provider."""
 
@@ -345,6 +348,73 @@ class AirwallexProvider(
             provider_id=data["id"],
             expires_at=expires_at,
         )
+
+    # --- ReceivingAccountProvider ---
+
+    async def list_receiving_accounts(self, currency: str | None = None) -> list[ReceivingAccount]:
+        params: dict[str, Any] = {"status": "ACTIVE", "page_size": 100}
+        if currency:
+            params["supported_features.currency"] = currency
+
+        accounts: list[ReceivingAccount] = []
+        seen_cursors: set[str] = set()
+        while True:
+            data = await self._request("GET", "/api/v1/global_accounts", params=params)
+            for item in data.get("items", []):
+                accounts.extend(self._to_receiving_accounts(item, currency))
+            cursor = data.get("page_after")
+            if not cursor or cursor in seen_cursors:
+                return accounts
+            seen_cursors.add(cursor)
+            params = {**params, "page": cursor}
+
+    @staticmethod
+    def _to_receiving_accounts(item: dict[str, Any], currency: str | None) -> list[ReceivingAccount]:
+        """One global account can take several currencies: return one entry for each."""
+        number, iban = item.get("account_number"), item.get("iban")
+        if item.get("status") != "ACTIVE" or not (number or iban):
+            return []
+
+        # A currency repeats in supported_features, once per clearing system.
+        routing_by_currency: dict[str, dict[str, list[str]]] = {}
+        methods_by_currency: dict[str, list[str]] = {}
+        for feature in item.get("supported_features") or []:
+            feature_currency = feature.get("currency")
+            if feature.get("type") != "DEPOSIT" or not feature_currency:
+                continue
+            if currency and feature_currency != currency:
+                continue
+            routing = routing_by_currency.setdefault(feature_currency, {})
+            methods = methods_by_currency.setdefault(feature_currency, [])
+            method = feature.get("transfer_method")
+            if method and method not in methods:
+                methods.append(method)
+            for code in feature.get("routing_codes") or []:
+                code_type, value = code.get("type"), code.get("value")
+                if code_type and value and value not in routing.setdefault(code_type, []):
+                    routing[code_type].append(value)
+
+        accounts = []
+        for feature_currency, routing in routing_by_currency.items():
+            # The currency's own SWIFT code is more specific than the account's.
+            currency_swift = routing.pop("swift", None)
+            # SEPA payers need the IBAN; elsewhere the local number is what payers use.
+            account_number = (iban or number) if feature_currency == "EUR" else (number or iban)
+            accounts.append(
+                ReceivingAccount(
+                    provider_account_id=item["id"],
+                    currency=feature_currency,
+                    account_name=item.get("account_name") or "",
+                    account_number=account_number,
+                    bank_name=(item.get("institution") or {}).get("name") or "",
+                    swift_code=currency_swift[0] if currency_swift else item.get("swift_code"),
+                    country_code=item.get("country_code"),
+                    nickname=item.get("nick_name"),
+                    transfer_methods=methods_by_currency[feature_currency],
+                    routing_codes=routing,
+                )
+            )
+        return accounts
 
     # --- TransferProvider ---
 

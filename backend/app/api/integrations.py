@@ -1,6 +1,7 @@
 import uuid
 from typing import Annotated
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
 from sqlalchemy import func, select
@@ -9,8 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import AuthenticatedUser, require_permission
 from app.database import get_db
 from app.integrations import get_provider, list_providers
-from app.integrations.base import FXRateProvider, PaymentLinkProvider
+from app.integrations.base import FXRateProvider, PaymentLinkProvider, ReceivingAccountProvider
 from app.integrations.capabilities import Capability
+from app.integrations.exceptions import ProviderAPIError
 from app.models.integration import IntegrationEvent
 from app.schemas.integration import (
     FXRateRequest,
@@ -21,6 +23,8 @@ from app.schemas.integration import (
     PaymentLinkResponse,
     ProviderCapabilityInfo,
     ProviderListResponse,
+    ReceivingAccountListResponse,
+    ReceivingAccountResponse,
     SyncRequest,
     SyncResponse,
     TestConnectionResponse,
@@ -263,6 +267,47 @@ async def create_payment_link(
         provider_id=result.provider_id,
         expires_at=result.expires_at,
     )
+
+
+@router.get("/integrations/{provider}/receiving-accounts", response_model=ReceivingAccountListResponse)
+async def list_receiving_accounts(
+    provider: str,
+    current_user: Annotated[AuthenticatedUser, Depends(require_permission("integration:read"))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    currency: Annotated[str | None, Query(pattern=r"^[A-Za-z]{3}$")] = None,
+) -> ReceivingAccountListResponse:
+    """Bank details clients can pay into, read live from the provider (nothing is stored)."""
+    import app.integrations.providers  # noqa: F401
+    await _require_credentials(db, current_user)
+
+    try:
+        p = get_provider(provider)
+    except KeyError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Unknown provider: {provider}")
+
+    if not isinstance(p, ReceivingAccountProvider):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=f"{provider} does not support receiving accounts"
+        )
+    if not _is_configured(provider):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=f"{provider} credentials are not configured on this server"
+        )
+
+    try:
+        accounts = await p.list_receiving_accounts(currency.upper() if currency else None)
+    except ProviderAPIError as e:
+        detail = str(e)
+        if e.status_code in (401, 403):
+            detail += " (check the API key, and that it may read the provider's receiving accounts)"
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=detail)
+    except httpx.RequestError as e:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Could not reach {provider}: {type(e).__name__}"
+        )
+
+    items = [ReceivingAccountResponse.model_validate(a) for a in accounts]
+    return ReceivingAccountListResponse(items=items, total=len(items))
 
 
 @router.get("/integrations/{provider}/events", response_model=IntegrationEventListResponse)

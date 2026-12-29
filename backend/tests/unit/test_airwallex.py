@@ -138,3 +138,88 @@ class TestAirwallexPaymentLink:
             )
 
         assert result.expires_at is None
+
+
+def _global_account(**overrides) -> dict:
+    return {
+        "id": "ga_1",
+        "account_name": "Example Pte. Ltd.",
+        "account_number": "88888888",
+        "country_code": "SG",
+        "institution": {"name": "Example Bank", "address": "1 Road", "city": "Singapore"},
+        "nick_name": "Main",
+        "status": "ACTIVE",
+        "swift_code": "EXAMSGSG",
+        "supported_features": [
+            {"currency": "SGD", "type": "DEPOSIT", "transfer_method": "LOCAL",
+             "routing_codes": [{"type": "bank_code", "value": "1234"}]},
+            {"currency": "SGD", "type": "DEPOSIT", "transfer_method": "SWIFT",
+             "routing_codes": [{"type": "swift", "value": "OTHERSGX"}]},
+            {"currency": "USD", "type": "DEPOSIT", "routing_codes": []},
+            {"currency": "EUR", "type": "DIRECT_DEBIT", "routing_codes": []},
+        ],
+        **overrides,
+    }
+
+
+class TestAirwallexReceivingAccounts:
+    async def _list(self, *pages: dict, currency: str | None = None):
+        p = AirwallexProvider()
+        request = AsyncMock(side_effect=list(pages))
+        with patch.object(p, "_request", request):
+            return await p.list_receiving_accounts(currency), request
+
+    def test_has_capability(self):
+        assert Capability.LIST_RECEIVING_ACCOUNTS in AirwallexProvider().capabilities
+
+    @pytest.mark.asyncio
+    async def test_one_entry_per_deposit_currency(self):
+        accounts, _ = await self._list({"items": [_global_account()]})
+        assert [a.currency for a in accounts] == ["SGD", "USD"]
+
+    @pytest.mark.asyncio
+    async def test_currency_filter_and_mapping(self):
+        accounts, request = await self._list({"items": [_global_account()]}, currency="SGD")
+        assert len(accounts) == 1
+        a = accounts[0]
+        assert (a.bank_name, a.account_number, a.swift_code) == ("Example Bank", "88888888", "OTHERSGX")
+        assert a.routing_codes == {"bank_code": ["1234"]}
+        assert a.transfer_methods == ["LOCAL", "SWIFT"]
+        request.assert_called_once_with(
+            "GET", "/api/v1/global_accounts",
+            params={"status": "ACTIVE", "page_size": 100, "supported_features.currency": "SGD"},
+        )
+
+    @pytest.mark.asyncio
+    async def test_account_swift_and_iban_are_fallbacks(self):
+        accounts, _ = await self._list({"items": [_global_account(account_number=None, iban="GB00TEST")]}, currency="USD")
+        assert (accounts[0].account_number, accounts[0].swift_code) == ("GB00TEST", "EXAMSGSG")
+
+    @pytest.mark.asyncio
+    async def test_euro_payers_get_the_iban(self):
+        features = [{"currency": c, "type": "DEPOSIT", "routing_codes": []} for c in ("EUR", "GBP")]
+        accounts, _ = await self._list({"items": [_global_account(iban="GB00TEST", supported_features=features)]})
+        assert {a.currency: a.account_number for a in accounts} == {"EUR": "GB00TEST", "GBP": "88888888"}
+
+    @pytest.mark.asyncio
+    async def test_keeps_every_routing_code_of_a_type(self):
+        features = [{"currency": "USD", "type": "DEPOSIT", "transfer_method": "LOCAL",
+                     "routing_codes": [{"type": "ach", "value": v}]} for v in ("1", "2", "1")]
+        accounts, _ = await self._list({"items": [_global_account(supported_features=features)]})
+        assert accounts[0].routing_codes == {"ach": ["1", "2"]}
+
+    @pytest.mark.asyncio
+    async def test_skips_accounts_that_cannot_be_paid(self):
+        items = [_global_account(status="CLOSED"), _global_account(account_number=None)]
+        accounts, _ = await self._list({"items": items})
+        assert accounts == []
+
+    @pytest.mark.asyncio
+    async def test_follows_the_page_cursor(self):
+        accounts, request = await self._list(
+            {"items": [_global_account()], "page_after": "c1"},
+            {"items": [_global_account(id="ga_2")], "page_after": ""},
+            currency="SGD",
+        )
+        assert [a.provider_account_id for a in accounts] == ["ga_1", "ga_2"]
+        assert request.call_args_list[1].kwargs["params"]["page"] == "c1"

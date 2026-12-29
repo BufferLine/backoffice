@@ -654,6 +654,20 @@ acct payment-method add --name "DBS SGD" --type bank_transfer --currency SGD \
   --bank-name "DBS Bank" --bank-account 123-456789-0 --bank-swift DBSSSGSG --default
 ```
 
+### `acct payment-method import`
+
+Register a bank account from a connected provider (currently Airwallex) without typing its details.
+
+```bash
+acct payment-method import airwallex --currency SGD [--account ID] [--name NAME] [--nickname TEXT] [--default] [--yes]
+```
+
+If several accounts receive the currency, the command lists them and asks for `--account`. An account
+that is already registered for that currency is never changed: if its details differ, the command
+prints the `update` to run. Without a SWIFT code it asks for `--yes`, because invoices show only the
+bank name, account number and SWIFT code. Needs `integration:read`,
+`invoice:read` and `payment:write`.
+
 ### `acct payment-method update`
 
 ```bash

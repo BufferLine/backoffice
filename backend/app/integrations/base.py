@@ -7,6 +7,7 @@ from app.integrations.capabilities import (
     FXRate,
     PaymentLinkResult,
     PaymentVerification,
+    ReceivingAccount,
     SyncedTransaction,
     TransferResult,
     WebhookEvent,
@@ -48,6 +49,8 @@ class IntegrationProvider(ABC):
             caps.append(Capability.PUSH_INVOICE)
         if isinstance(self, FXRateProvider):
             caps.append(Capability.FETCH_FX_RATE)
+        if isinstance(self, ReceivingAccountProvider):
+            caps.append(Capability.LIST_RECEIVING_ACCOUNTS)
         return caps
 
     def has_capability(self, capability: Capability) -> bool:
@@ -158,6 +161,15 @@ class FXRateProvider(ABC):
         buy_amount: str | None = None,
     ) -> FXRate:
         """Fetch current FX rate for a currency pair."""
+        ...
+
+
+class ReceivingAccountProvider(ABC):
+    """Mixin for providers that can list the bank accounts clients pay into."""
+
+    @abstractmethod
+    async def list_receiving_accounts(self, currency: str | None = None) -> list[ReceivingAccount]:
+        """Fetch accounts that can receive deposits now, optionally for one currency."""
         ...
 
 
