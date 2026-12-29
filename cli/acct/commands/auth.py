@@ -2,6 +2,7 @@
 import socket
 import time
 import webbrowser
+from typing import Optional
 from urllib.parse import urlparse
 
 import httpx
@@ -131,7 +132,8 @@ def login(
     email: str = typer.Option(None, help="Email address (then asks for the password, instead of the browser)"),
     password: str = typer.Option(None, help="Password", hide_input=True),
     token: str = typer.Option(None, help="API token (alternative to email/password)"),
-    api_url: str = typer.Option("http://localhost:8000", help="API base URL"),
+    api_url: Optional[str] = typer.Option(
+        None, help="API base URL (default: the server this profile last logged in to, else http://localhost:8000)"),
     replace: bool = typer.Option(False, "--replace", help="Point this profile at --api-url even if it is logged in elsewhere"),
     open_browser: bool = typer.Option(True, "--browser/--no-browser",
                                       help="Open the login link in a browser (it is always printed)"),
@@ -141,6 +143,7 @@ def login(
     if password and not email:
         print_error("--password needs --email (or log in in the browser: acct login --api-url URL)")
         raise typer.Exit(2)
+    api_url = api_url or get_api_url()
     try:
         config.check_login_target(api_url, replace)
     except config.ProfileError as e:

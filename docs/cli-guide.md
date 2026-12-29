@@ -128,6 +128,10 @@ acct login --email admin@example.com --otp 123456 --api-url ...   # two-factor c
 acct login --token <API token> --api-url https://backoffice.example.com
 ```
 
+Without `--api-url` it goes to the server this profile last logged in to, so when a login expires,
+`acct login` is enough. A profile with no login yet (or after `acct logout`) goes to
+`http://localhost:8000`.
+
 In the browser: it prints a link and a code. Open the link (on any device), sign in there, check
 that the page shows the same code, and approve; the command then finishes by itself. It waits up
 to 10 minutes. The terminal never sees your password, so an AI agent can run it for you

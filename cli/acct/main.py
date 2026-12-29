@@ -87,6 +87,7 @@ expenses, payments, and double-entry bookkeeping.
 ## Signing in: in the browser, never with the user's password
 
   acct login --api-url https://backoffice.example.com   # Prints a link and a code
+  acct login                                            # Again later: the same server
 
 Don't ask for the user's password or a two-factor code, and don't type them. Run acct login without --email: it
 prints a link and a code. Give both to the user; they open the link, sign in, check that
@@ -407,7 +408,8 @@ def login(
     email: str = typer.Option(None, help="Email address"),
     password: str = typer.Option(None, help="Password", hide_input=True),
     token: str = typer.Option(None, help="API token (alternative to email/password)"),
-    api_url: str = typer.Option("http://localhost:8000", help="API base URL"),
+    api_url: Optional[str] = typer.Option(
+        None, help="API base URL (default: the server this profile last logged in to, else http://localhost:8000)"),
     replace: bool = typer.Option(False, "--replace", help="Point this profile at --api-url even if it is logged in elsewhere"),
     open_browser: bool = typer.Option(True, "--browser/--no-browser",
                                       help="Open the login link in a browser (it is always printed)"),
