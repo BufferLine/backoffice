@@ -12,8 +12,8 @@ import argparse
 import asyncio
 import getpass
 import logging
-import os
 import sys
+from contextlib import asynccontextmanager
 
 
 class ResetError(Exception):
@@ -22,17 +22,13 @@ class ResetError(Exception):
 
 def database_url_from(path: str) -> str:
     """DATABASE_URL from a KEY=value file, read as text: nothing in the file is run."""
-    value = None
+    from dotenv import dotenv_values
+
     try:
         with open(path, encoding="utf-8") as f:
-            for line in f:
-                key, sep, rest = line.strip().removeprefix("export ").partition("=")
-                if sep and key.strip() == "DATABASE_URL":
-                    value = rest.strip()
+            value = dotenv_values(stream=f, interpolate=False).get("DATABASE_URL")
     except OSError as e:
         raise ResetError(f"Cannot read {path}: {e.strerror}") from e
-    if value and len(value) > 1 and value[0] == value[-1] and value[0] in "'\"":
-        value = value[1:-1]
     if not value:
         raise ResetError(f"{path} has no DATABASE_URL")
     return value
@@ -75,13 +71,27 @@ async def reset(db, email: str, password: str, turn_off_2fa: bool = False) -> li
     return codes
 
 
-async def _describe(email: str) -> bool:
+@asynccontextmanager
+async def _session(url: str):
+    """A session of its own. No statement cache: the URL may be a transaction pooler's."""
+    from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+
+    import app.models  # noqa: F401  (every model, so relationships resolve)
+
+    engine = create_async_engine(url, connect_args={"statement_cache_size": 0})
+    try:
+        async with AsyncSession(engine, expire_on_commit=False, autoflush=False) as db:
+            yield db
+    finally:
+        await engine.dispose()
+
+
+async def _describe(url: str, email: str) -> bool:
     """Show whose account this is, before asking for a password. Returns whether 2FA is on."""
-    from app.database import AsyncSessionLocal
     from app.services import two_factor
     from app.services.company import find_user_by_email
 
-    async with AsyncSessionLocal() as db:
+    async with _session(url) as db:
         user = await find_user_by_email(db, email)
         if user is None:
             raise ResetError(f"No account has the email {email}")
@@ -91,60 +101,67 @@ async def _describe(email: str) -> bool:
         return has_2fa
 
 
-async def _run(email: str, turn_off_2fa: bool) -> None:
-    from sqlalchemy.engine import make_url
+async def _save(url: str, email: str, password: str, turn_off_2fa: bool) -> list[str]:
+    async with _session(url) as db:
+        codes = await reset(db, email, password, turn_off_2fa)
+        await db.commit()
+        return codes
 
-    import app.models  # noqa: F401  (every model, so relationships resolve)
-    from app.config import settings
-    from app.database import AsyncSessionLocal, engine
+
+def _ask_password() -> str:
     from app.schemas.user import _validate_password
 
-    url = make_url(settings.DATABASE_URL)
-    print(f"Database: {url.database} on {url.host}:{url.port or 5432}")
+    password = getpass.getpass("New password (8 characters or more): ")
+    if password != getpass.getpass("New password again: "):
+        raise ResetError("The passwords differ")
     try:
-        has_2fa = await _describe(email)
-        password = getpass.getpass("New password (8 characters or more): ")
-        if password != getpass.getpass("New password again: "):
-            raise ResetError("The passwords differ")
-        try:
-            password = _validate_password(password)
-        except ValueError as e:
-            raise ResetError(str(e)) from e
-        print("This signs the account out everywhere and revokes its API tokens"
-              + (", and turns off two-factor authentication." if turn_off_2fa and has_2fa else "."))
-        if input("Type yes to go on: ").strip().lower() != "yes":
-            raise ResetError("Stopped")
-        async with AsyncSessionLocal() as db:
-            codes = await reset(db, email, password, turn_off_2fa)
-            await db.commit()
-    finally:
-        await engine.dispose()
-    print("Password reset. Recorded in the audit log of: " + (", ".join(codes) or "no company (it belongs to none)"))
-    if has_2fa and not turn_off_2fa:
-        print("Two-factor authentication is still on: signing in also asks for a code.")
+        password = _validate_password(password)
+    except ValueError as e:
+        raise ResetError(str(e)) from e
+    if len(password.encode()) > 72:  # bcrypt's limit
+        raise ResetError("The password is too long (72 bytes at most)")
+    return password
 
 
 def main(argv: list[str] | None = None) -> int:
+    from sqlalchemy.engine import make_url
+
+    from app.config import settings
+
     parser = argparse.ArgumentParser(prog="python -m app.reset_password",
                                      description="Set a new password for an account, on the server itself.")
     parser.add_argument("email")
-    parser.add_argument("--env-file", help="read DATABASE_URL from this file (default: the environment)")
+    parser.add_argument("--env-file", help="read DATABASE_URL from this file (default: the server's settings)")
     parser.add_argument("--turn-off-2fa", action="store_true",
                         help="also turn off two-factor authentication (lost phone and recovery codes)")
     args = parser.parse_args(argv)
-    logging.disable(logging.WARNING)  # the settings' warnings are about running the server
+    saving = False
     try:
-        if args.env_file:
-            os.environ["DATABASE_URL"] = database_url_from(args.env_file)
-        asyncio.run(_run(args.email, args.turn_off_2fa))
+        url = database_url_from(args.env_file) if args.env_file else settings.DATABASE_URL
+        shown = make_url(url)
+        print(f"Database: {shown.database} on {shown.host}:{shown.port or 5432}")
+        has_2fa = asyncio.run(_describe(url, args.email))
+        # Asked outside the event loop, so that Ctrl-C stops at once.
+        password = _ask_password()
+        print("This signs the account out everywhere and revokes its API tokens"
+              + (", and turns off two-factor authentication." if args.turn_off_2fa and has_2fa else "."))
+        if input("Type yes to go on: ").strip().lower() != "yes":
+            raise ResetError("Stopped")
+        saving = True
+        codes = asyncio.run(_save(url, args.email, password, args.turn_off_2fa))
     except ResetError as e:
         print(f"{e}. Nothing was changed.", file=sys.stderr)
         return 1
     except (KeyboardInterrupt, EOFError):
-        print("\nStopped. Nothing was changed.", file=sys.stderr)
+        print("\nStopped while saving: the password may have changed. Try the new one, or run this again."
+              if saving else "\nStopped. Nothing was changed.", file=sys.stderr)
         return 1
+    print("Password reset. Recorded in the audit log of: " + (", ".join(codes) or "no company (it belongs to none)"))
+    if has_2fa and not args.turn_off_2fa:
+        print("Two-factor authentication is still on: signing in also asks for a code.")
     return 0
 
 
 if __name__ == "__main__":
+    logging.disable(logging.WARNING)  # the settings' warnings are about running the server
     sys.exit(main())

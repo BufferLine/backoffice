@@ -1,4 +1,5 @@
 """Resetting a password on the server (python -m app.reset_password)."""
+import asyncio
 import uuid
 
 import pytest
@@ -8,9 +9,13 @@ from sqlalchemy import select
 from app.api import auth as auth_api
 from app.api import two_factor as two_factor_api
 from app.models.audit import AuditLog
-from app.reset_password import ResetError, database_url_from, reset
+from app.models.company import Company
+from app.models.user import Role, User
+from app.reset_password import ResetError, database_url_from, main, reset
 from app.services import two_factor as tf
-from tests.conftest import ApiSessionLocal, TestSessionLocal
+from app.services.company import grant_role
+from app.tenancy import set_company_context
+from tests.conftest import TEST_COMPANY_ID, TEST_DATABASE_URL, ApiSessionLocal, TestSessionLocal
 
 OLD, NEW = "old-password-1", "new-password-2"
 
@@ -91,8 +96,67 @@ async def test_unknown_or_deactivated_accounts_are_refused(client: AsyncClient, 
     user = await _user(client, auth_headers)
     resp = await client.patch(f"/api/users/{user['id']}", json={"is_active": False}, headers=auth_headers)
     assert resp.status_code == 200, resp.text
+    before = await _stored(user["email"])
     with pytest.raises(ResetError, match="deactivated"):
         await _reset(user["email"])
+    assert await _stored(user["email"]) == before
+
+
+async def _stored(email: str) -> tuple[str, int]:
+    async with ApiSessionLocal() as db:
+        return tuple((await db.execute(select(User.password_hash, User.token_version).where(User.email == email))).one())
+
+
+async def test_every_company_of_the_account_records_it(client: AsyncClient, auth_headers: dict):
+    user = await _user(client, auth_headers)
+    other, code = uuid.uuid4(), f"rp-{uuid.uuid4().hex[:6]}"
+    async with ApiSessionLocal() as db:
+        db.add(Company(id=other, code=code, name="Other", is_active=True))
+        await db.flush()
+        role = (await db.execute(select(Role).where(Role.name == "viewer"))).scalar_one()
+        await grant_role(db, uuid.UUID(user["id"]), role.id, other)
+        await db.commit()
+    assert sorted(await _reset(user["email"])) == sorted([code, "test"])
+    for company_id in (TEST_COMPANY_ID, other):
+        async with ApiSessionLocal() as db:
+            await set_company_context(db, company_id)
+            entries = (await db.execute(select(AuditLog).where(
+                AuditLog.entity_id == uuid.UUID(user["id"]), AuditLog.action == "user.password_reset"))).scalars().all()
+        assert [e.company_id for e in entries] == [company_id]
+
+
+@pytest.mark.parametrize("typed, answer, says", [
+    ([NEW, "different-1"], "yes", "differ"),
+    (["short", "short"], "yes", "at least 8"),
+    (["x" * 73, "x" * 73], "yes", "too long"),
+    ([NEW, NEW], "no", "Stopped"),
+    ([NEW, KeyboardInterrupt()], "yes", "Stopped"),
+    ([NEW, NEW], "yes", None),
+])
+async def test_command(client: AsyncClient, auth_headers: dict, monkeypatch, capsys, tmp_path, typed, answer, says):
+    user = await _user(client, auth_headers)
+    env = tmp_path / "server.env"
+    env.write_text(f"DATABASE_URL={TEST_DATABASE_URL}\n")
+    left = list(typed)
+
+    def ask(_prompt):
+        value = left.pop(0)
+        if isinstance(value, BaseException):
+            raise value
+        return value
+
+    monkeypatch.setattr("getpass.getpass", ask)
+    monkeypatch.setattr("builtins.input", lambda _prompt: answer)
+    before = await _stored(user["email"])
+    code = await asyncio.to_thread(main, [user["email"], "--env-file", str(env)])
+    out = capsys.readouterr()
+    if says:
+        assert code == 1 and says in out.err and "Nothing was changed" in out.err
+        assert await _stored(user["email"]) == before
+    else:
+        assert code == 0 and "Recorded in the audit log of: test" in out.out
+        assert (await _login(client, user["email"], NEW)).status_code == 200
+    assert not any(isinstance(t, str) and t in out.out + out.err for t in typed)
 
 
 async def test_env_file_is_read_not_run(tmp_path):
@@ -101,6 +165,8 @@ async def test_env_file_is_read_not_run(tmp_path):
     assert database_url_from(str(f)) == "postgresql+asyncpg://u:p=$x@h/db"
     f.write_text("export DATABASE_URL='postgresql://q'\n")
     assert database_url_from(str(f)) == "postgresql://q"
+    f.write_text("DATABASE_URL=postgresql://q/db # the main one\n")
+    assert database_url_from(str(f)) == "postgresql://q/db"
     f.write_text("OTHER=1\n")
     with pytest.raises(ResetError, match="no DATABASE_URL"):
         database_url_from(str(f))
