@@ -83,3 +83,23 @@ class PaymentLinkResponse(BaseModel):
     url: str
     provider_id: str
     expires_at: datetime | None = None
+
+
+class ReceivingAccountResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    provider_account_id: str
+    currency: str
+    account_name: str
+    account_number: str
+    bank_name: str
+    swift_code: str | None
+    country_code: str | None
+    nickname: str | None
+    transfer_methods: list[str]
+    routing_codes: dict[str, list[str]]
+
+
+class ReceivingAccountListResponse(BaseModel):
+    items: list[ReceivingAccountResponse]
+    total: int

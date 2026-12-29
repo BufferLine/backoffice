@@ -177,6 +177,7 @@ Scheduler → provider.sync_balances()
 | POST | /api/integrations/{provider}/test | integration:write | Test connection |
 | POST | /api/integrations/{provider}/sync | integration:write | Trigger manual sync |
 | GET | /api/integrations/{provider}/events | integration:read | Event log |
+| GET | /api/integrations/{provider}/receiving-accounts | integration:read | Bank details clients can pay into |
 
 ## CLI Commands
 
@@ -200,6 +201,11 @@ acct integration events airwallex --limit 20 # View events
 ### Balance Sync
 - `GET /api/v1/balances/current`
 - Maps each currency wallet to `Account.metadata_json.live_balance`
+
+### Receiving Accounts
+- `GET /api/v1/global_accounts` (active accounts, cursor-paginated), read live and never stored
+- The API key needs **Business Accounts > Global Accounts > Read**
+- `acct payment-method import airwallex --currency SGD` registers one as an invoice payment method
 
 ### Webhooks
 | Event | Action |

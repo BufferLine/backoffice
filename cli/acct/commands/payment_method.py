@@ -1,3 +1,4 @@
+import shlex
 from typing import Optional
 
 import typer
@@ -47,6 +48,96 @@ def add(
     data = api_post("/api/payment-methods", json_data=payload)
     print_success(f"Payment method created: {data['id']}")
     print_json(data)
+
+
+def _account_key(number: Optional[str]) -> str:
+    return "".join(ch for ch in number or "" if ch.isalnum()).upper()
+
+
+@app.command(name="import")
+def import_method(
+    provider: str = typer.Argument(..., help="Provider name, e.g. airwallex"),
+    currency: str = typer.Option(..., "--currency", help="Currency you want to be paid in"),
+    account: Optional[str] = typer.Option(
+        None, "--account", help="Provider's account ID, when several accounts take this currency"
+    ),
+    name: Optional[str] = typer.Option(None, "--name", help="Payment method name [default: 'Airwallex SGD' style]"),
+    nickname: Optional[str] = typer.Option(None, "--nickname", help="Label shown on the invoice"),
+    default: bool = typer.Option(False, "--default", help="Set as default for this currency"),
+    yes: bool = typer.Option(False, "--yes", help="Register even if invoices would lack a SWIFT code"),
+) -> None:
+    """Register a payment method from a provider's bank details, without typing them."""
+    currency = currency.upper()
+    found = api_get(f"/api/integrations/{provider}/receiving-accounts", params={"currency": currency})["items"]
+    if account:
+        found = [a for a in found if a["provider_account_id"] == account]
+    if not found:
+        typer.echo(f"No active {provider} account receives {currency}" + (f" with ID {account}" if account else ""), err=True)
+        raise typer.Exit(1)
+    if len(found) > 1:
+        print_table(
+            f"{provider} accounts receiving {currency}",
+            ["ID", "Nickname", "Bank", "Account", "Country"],
+            [
+                [a["provider_account_id"], a.get("nickname") or "", a["bank_name"], a["account_number"],
+                 a.get("country_code") or ""]
+                for a in found
+            ],
+        )
+        typer.echo("Several accounts match: choose one with --account ID", err=True)
+        raise typer.Exit(1)
+
+    details = found[0]
+    payload = {
+        "name": name or f"{provider.capitalize()} {currency}",
+        "type": "bank_transfer",
+        "currency": currency,
+        "bank_name": details["bank_name"],
+        "bank_account_number": details["account_number"],
+        "is_default": default,
+    }
+    if details.get("swift_code"):
+        payload["bank_swift_code"] = details["swift_code"]
+    if nickname is not None:
+        payload["nickname"] = nickname
+
+    for method in api_get("/api/payment-methods"):
+        if method["currency"] == currency and _account_key(method.get("bank_account_number")) == _account_key(
+            details["account_number"]
+        ):
+            _report_existing(method, payload, name_given=name is not None)
+            return
+
+    typer.echo(f"Account holder at {provider}: {details['account_name']} (invoices print the company's legal name)", err=True)
+    if details.get("transfer_methods") == ["LOCAL"]:
+        typer.echo(f"This account takes {currency} by local transfer only: a payer abroad may not be able to use it", err=True)
+    if details.get("routing_codes"):
+        codes = ", ".join(f"{k} {'/'.join(v)}" for k, v in details["routing_codes"].items())
+        typer.echo(f"Not shown on invoices, a payer using a local transfer may need: {codes}", err=True)
+    if not details.get("swift_code") and not yes:
+        typer.echo("No SWIFT code, so an invoice may not tell the payer enough. Pass --yes to register it anyway", err=True)
+        raise typer.Exit(1)
+
+    data = api_post("/api/payment-methods", json_data=payload)
+    print_success(f"Payment method created: {data['id']}")
+    print_json(data)
+
+
+def _report_existing(method: dict, wanted: dict, name_given: bool) -> None:
+    """The account is registered: never change it silently, but say what differs."""
+    flags = {"bank_name": "--bank-name", "bank_swift_code": "--bank-swift", "nickname": "--nickname"}
+    if name_given:
+        flags["name"] = "--name"
+    changes = [f"{flag} {shlex.quote(wanted[key])}" for key, flag in flags.items()
+               if key in wanted and wanted[key] != method.get(key)]
+    if wanted["is_default"] and not method.get("is_default"):
+        changes.append("--default")
+    if not changes:
+        print_success(f"Already registered: {method['id']} ({method['name']}). Nothing changed.")
+        return
+    typer.echo(f"Already registered as {method['id']} ({method['name']}), with different details. To update it:", err=True)
+    typer.echo(f"  acct payment-method update {method['id']} {' '.join(changes)}", err=True)
+    raise typer.Exit(1)
 
 
 @app.command(name="list")

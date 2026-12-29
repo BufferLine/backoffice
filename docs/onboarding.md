@@ -164,6 +164,9 @@ acct payment-method add \
   --bank-swift DBSSSGSG \
   --default
 
+# Or read the bank details from a connected Airwallex account
+acct payment-method import airwallex --currency SGD
+
 # PayNow (Singapore)
 acct payment-method add \
   --name "PayNow" \
