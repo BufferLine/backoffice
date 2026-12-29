@@ -129,3 +129,47 @@ def test_a_link_to_another_host_is_shown_but_not_opened(runner, no_wait):
         result = runner.invoke(app, ["login", "--api-url", "https://bo.example.test"])
     no_wait.assert_not_called()
     assert "\x1b" not in result.output and "\x07" not in result.output
+
+
+def _login(runner, *args):
+    """Run acct login against a server that approves at once; returns the result and the URLs called."""
+    server = FakeServer([(200, {"access_token": "new", "refresh_token": "ref"})])
+    with patch.object(auth.httpx, "post", server.post), \
+         patch.object(auth, "api_get", return_value={"email": "me@example.test", "companies": []}):
+        result = runner.invoke(app, ["login", *args])
+    return result, [url for url, _ in server.calls]
+
+
+def test_login_again_goes_to_the_saved_server(runner, no_wait):
+    from acct import config
+
+    config.save_credentials("expired", "https://bo.example.test")
+    result, urls = _login(runner)
+    assert result.exit_code == 0, result.output
+    assert urls and all(u.startswith("https://bo.example.test/") for u in urls)
+    assert config.get_api_url() == "https://bo.example.test" and config.get_token() == "new"
+
+
+def test_first_login_defaults_to_localhost(runner, no_wait):
+    result, urls = _login(runner)
+    assert result.exit_code == 0, result.output
+    assert urls and all(u.startswith("http://localhost:8000/") for u in urls)
+
+
+def test_each_profile_uses_its_own_saved_server(runner, no_wait, monkeypatch):
+    from acct import config
+
+    config.save_credentials("prod", "https://bo.example.test")
+    monkeypatch.setenv("ACCT_PROFILE", "local")
+    result, urls = _login(runner)
+    assert result.exit_code == 0, result.output
+    assert urls and all(u.startswith("http://localhost:8000/") for u in urls)
+
+
+def test_another_server_is_still_refused_when_named(runner, no_wait):
+    from acct import config
+
+    config.save_credentials("prod", "https://bo.example.test")
+    result, urls = _login(runner, "--api-url", "http://localhost:8000")
+    assert result.exit_code == 1 and not urls
+    assert config.get_token() == "prod"
