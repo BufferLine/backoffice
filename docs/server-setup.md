@@ -301,6 +301,29 @@ With Docker (section 6): [Updating the Docker stack](self-hosting.md#updating-th
 
 ---
 
+## Forgotten administrator password
+
+A group administrator resets anyone else's password
+(`acct company add-member CODE --email ... --reset-password`). If you forgot your own and there is
+no other group administrator, set a new one on the server:
+
+```bash
+cd backend
+.venv/bin/python -m app.reset_password you@example.com --env-file ../.env.production
+```
+
+With Docker, in the backend container (it has `DATABASE_URL` already):
+
+```bash
+docker compose --env-file .env.production -f docker-compose.production.yml exec backend python -m app.reset_password you@example.com
+```
+
+It asks for the new password, signs the account out everywhere, revokes its API tokens, and records
+the reset in the audit log. Two-factor authentication stays on; add `--turn-off-2fa` if you also
+lost your phone and recovery codes.
+
+---
+
 ## 10. Monitoring and Logs
 
 The launchd service (section 4) writes its logs to `./logs/` (`backoffice.log` and

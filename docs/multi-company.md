@@ -85,7 +85,8 @@ acct user revoke --email a@x.com                 # leaves this company (all role
   account signs it out everywhere: older access and refresh tokens and all of its API tokens
   stop working. A reset is audited in each of the account's companies, with whether it
   reactivated the account. Group admins change their own password with
-  `change-password`, not a reset. Anyone given an account someone else created should change
+  `change-password`, not a reset; one who forgot it, with no other group admin to ask, sets a new
+  one [on the server](server-setup.md#forgotten-administrator-password). Anyone given an account someone else created should change
   its password first (`acct auth change-password` or `POST /api/auth/password`; the web app
   has no screen for it yet).
 - A user's account (name, active) is shared by every company they work for: changing it
